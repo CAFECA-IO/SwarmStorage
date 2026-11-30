@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import { QR_MAX_LENGTH, splitChatLinks, uniqueLinkHrefs } from '@/lib/chat_links';
 import type { IRoomChat, TChatStatus } from '@/lib/use_room_chat';
 
 const MAX_LENGTH = 1000;
+// Info: (20261130 - Luphia) 單則訊息最多顯示的 QR Code 數量，避免大量連結洗版
+const MAX_QR_PER_MESSAGE = 3;
 
 const STATUS_TEXT: Record<TChatStatus, string> = {
   idle: 'Offline',
@@ -13,6 +17,65 @@ const STATUS_TEXT: Record<TChatStatus, string> = {
 };
 
 const formatTime = (timestamp: number) => new Date(timestamp).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
+const hostOf = (href: string) => {
+  try {
+    return new URL(href).host;
+  } catch {
+    return href;
+  }
+};
+
+/**
+ * Info: (20261130 - Luphia)
+ * 訊息泡泡：偵測到的超連結轉為可點擊連結，並在文字下方附上對應的 QR Code
+ */
+const ChatBubble = memo(function ChatBubble({ text, mine }: { text: string; mine: boolean }) {
+  const segments = useMemo(() => splitChatLinks(text), [text]);
+  const qrHrefs = useMemo(
+    () =>
+      uniqueLinkHrefs(segments)
+        .filter(href => href.length <= QR_MAX_LENGTH)
+        .slice(0, MAX_QR_PER_MESSAGE),
+    [segments]
+  );
+  const linkClass = `underline underline-offset-2 break-all ${mine ? 'text-white hover:text-blue-100' : 'text-blue-300 hover:text-blue-200'}`;
+
+  return (
+    <div
+      className={`max-w-[85%] rounded-2xl px-3 py-2 text-[13px] leading-5 ${mine ? 'rounded-br-md bg-blue-600 text-white' : 'rounded-bl-md bg-slate-800 text-slate-100'}`}
+    >
+      <p className="whitespace-pre-wrap break-words">
+        {segments.map((segment, index) =>
+          segment.kind === 'link' ? (
+            <a key={index} href={segment.href} target="_blank" rel="noopener noreferrer nofollow" className={linkClass}>
+              {segment.text}
+            </a>
+          ) : (
+            segment.text
+          )
+        )}
+      </p>
+      {qrHrefs.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {qrHrefs.map(href => (
+            <a
+              key={href}
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="flex flex-col items-center gap-1 rounded-xl bg-white p-2"
+              aria-label={`Open ${hostOf(href)}`}
+            >
+              <QRCodeSVG value={href} size={112} level="M" marginSize={0} title={`QR code for ${href}`} />
+              <span className="max-w-28 truncate text-[10px] leading-3 text-slate-600">{hostOf(href)}</span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
 
 interface IRoomChatProps {
   chat: IRoomChat;
@@ -122,11 +185,7 @@ export default function RoomChat({ chat, listClassName = 'flex-1 min-h-0', showH
                   <span className="mb-0.5 px-1 text-[11px] text-slate-400">
                     {mine ? 'You' : message.nickname} · {formatTime(message.sentAt)}
                   </span>
-                  <p
-                    className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-[13px] leading-5 ${mine ? 'rounded-br-md bg-blue-600 text-white' : 'rounded-bl-md bg-slate-800 text-slate-100'}`}
-                  >
-                    {message.text}
-                  </p>
+                  <ChatBubble text={message.text} mine={mine} />
                 </li>
               );
             })}
