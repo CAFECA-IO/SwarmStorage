@@ -161,6 +161,10 @@ export default function RoomLobby() {
                   Drop Here
                 </Link>
                 <AccountButton />
+                {/* Info: (20261203 - Luphia) S3 / MCP 存取金鑰 */}
+                <Link href="/keys" className="text-xs font-semibold text-slate-400 hover:text-slate-200">
+                  API keys
+                </Link>
               </div>
               <h1 className="mt-2.5 text-[26px] font-bold">Rooms</h1>
               <p className="mt-1 text-[13px] text-slate-400">Pick a room to enter, or create one on the right.</p>
@@ -237,7 +241,12 @@ export default function RoomLobby() {
           <Link href="/" className="text-xl font-bold text-blue-400">
             Drop Here
           </Link>
-          <AccountButton />
+          <div className="flex items-center gap-3">
+            <Link href="/keys" className="text-xs font-semibold text-slate-400 hover:text-slate-200">
+              API keys
+            </Link>
+            <AccountButton />
+          </div>
         </div>
         <section className="flex flex-col gap-3.5 rounded-[20px] border border-white/10 bg-[#0B1222] p-5" aria-labelledby="join-title">
           <h1 id="join-title" className="text-xl font-bold">

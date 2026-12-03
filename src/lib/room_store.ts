@@ -21,6 +21,7 @@ import { capacityBytes, hasContentAccess, usedBytesOf } from '@/lib/room_paid';
 
 const formatGb = (bytes: number) => `${(bytes / GB).toFixed(bytes < 10 * GB ? 1 : 0)} GB`;
 import { DATA_SHARDS, PARITY_SHARDS, SHARD_SIZE, decodeShards, encodeShards } from '@/lib/doc_codec';
+import { reassignAccessKeys } from '@/lib/access_keys';
 
 /**
  * Info: (20261106 - Luphia)
@@ -487,7 +488,7 @@ export async function readRoomFileBytes(metadata: TFileMetadata): Promise<Uint8A
   return decodeShards(pieces, size, shardSize);
 }
 
-async function ipfsAdd(data: Uint8Array, name: string): Promise<string> {
+export async function ipfsAdd(data: Uint8Array, name: string): Promise<string> {
   const form = new FormData();
   form.append('file', new Blob([data as unknown as BlobPart]), name);
   const res = await fetch(`${IPFS_API_URL}/api/v0/add`, { method: 'POST', body: form, signal: AbortSignal.timeout(120 * 1000) });
@@ -591,7 +592,7 @@ export async function writeDocVersion(
 }
 
 // Info: (20261118 - Luphia) 解除不再被任何檔案引用的分片釘選
-async function releaseShards(shards: string[]) {
+export async function releaseShards(shards: string[]) {
   const referenced = await collectReferencedCids();
   const releasable = [...new Set(shards)].filter(cid => !referenced.has(cid));
   await Promise.all(
@@ -599,6 +600,20 @@ async function releaseShards(shards: string[]) {
       fetch(`${IPFS_API_URL}/api/v0/pin/rm?arg=${encodeURIComponent(cid)}`, { method: 'POST' }).catch(() => undefined)
     )
   );
+}
+
+/**
+ * Info: (20261203 - Luphia)
+ * 寫入物件 metadata (S3 / MCP 介面)：權限與容量由呼叫端檢查；
+ * 通知房間成員，並解除被覆寫的舊版本不再被引用的分片
+ */
+export async function commitObjectMetadata(roomId: string, roomPath: string, saved: TFileMetadata, previous: TFileMetadata | null) {
+  if (!isValidFilename(saved.filename)) throw new Error('Invalid filename');
+  await writeMetadataFile(metadataPathOf(roomPath, saved.filename), saved);
+  announceFile(roomId, saved, null);
+  notifyDocChangedElsewhere(roomId, saved.filename);
+  const released = shardsOf(previous).filter(cid => !shardsOf(saved).includes(cid));
+  if (released.length) releaseShards(released).catch(() => undefined);
 }
 
 const pendingDeletes = new Map<string, ReturnType<typeof setTimeout>>();
@@ -780,6 +795,8 @@ export async function cleanupRooms() {
  */
 export async function mergeMemberIntoAccount(keyHash: string, accountHash: string, handle: string | null) {
   if (keyHash === accountHash) return { rooms: 0, files: 0 };
+  // Info: (20261203 - Luphia) 這台瀏覽器建立的存取金鑰 (S3 / MCP) 也改屬帳戶
+  await reassignAccessKeys(keyHash, accountHash, handle).catch(err => console.warn('[Room] Merge access keys failed:', err instanceof Error ? err.message : err));
   let rooms = 0;
   let files = 0;
   let roomIds: string[] = [];

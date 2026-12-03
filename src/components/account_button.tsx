@@ -107,6 +107,14 @@ export default function AccountButton({ compact = false }: { compact?: boolean }
               </span>
             </Link>
           )}
+          <Link
+            href="/keys"
+            role="menuitem"
+            onClick={() => setOpen(false)}
+            className="block w-full rounded-lg px-2.5 py-2 text-left text-[13px] text-slate-200 hover:bg-white/5 focus:bg-white/10 focus:outline-none"
+          >
+            API keys (S3 / MCP)
+          </Link>
           <button
             type="button"
             role="menuitem"

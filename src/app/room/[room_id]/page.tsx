@@ -5,7 +5,8 @@ import RoomWorkspace from '@/components/room_workspace';
 
 export default function RoomPage() {
   const params = useParams();
-  const searchParams = useSearchParams();
+  // Info: (20261203 - Luphia) 專案有 Pages Router (S3 介面) 時 useSearchParams 的型別可能為 null
+  const searchParams = useSearchParams() ?? new URLSearchParams();
   const router = useRouter();
 
   // Info: (20260113 - Luphia) In client components, useParams returns the params directly.

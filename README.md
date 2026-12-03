@@ -120,6 +120,135 @@ No registration with CAFECA or API key is needed. The user signs an EIP-712 mess
 | `GET /api/v1/auth/session` | Current user `{ account, handle }` or `null` |
 | `DELETE /api/v1/auth/session` | Sign out |
 
+## S3-Compatible API
+
+Every room can also be used as an S3 bucket, so existing tools (AWS CLI, rclone, Cyberduck, boto3, the AWS SDKs) can upload, download and sync files. Files written through S3 are split into the same Reed-Solomon (8, 5) shards as browser uploads, so they appear in the room right away, and files uploaded in the browser can be downloaded through S3.
+
+| S3 | DropHere |
+|----|----------|
+| Endpoint | `https://<your-site>/s3` (path-style addressing) |
+| Bucket | 6-digit room number, e.g. `201238` |
+| Object key | File path inside the room, e.g. `docs/report.pdf` (folders are part of the path) |
+| Region | Any value is accepted (`us-east-1` is a good default) |
+| Credentials | An access key from the **API keys** page (`/keys`) |
+
+### Access keys
+
+Open **API keys** (link on the home page, or the account menu when signed in) and create a key. The secret is shown once. A key acts as the identity that created it — the CAFECA account when signed in, otherwise this browser (keys move to the account on first sign-in) — so it has exactly the same rights as on the website: the room owner can do everything in their rooms, other people can upload where the room allows it and can only overwrite or delete their own files, paid rooms must be unlocked first, and files with downloads turned off can only be downloaded by their uploader and the room owner.
+
+| API | Description |
+|-----|-------------|
+| `GET /api/v1/me/access-keys` | Your keys (ID, name, created) |
+| `POST /api/v1/me/access-keys` | Create a key `{ name }`; returns `accessKeyId`, `secretAccessKey` and `mcpToken` once |
+| `DELETE /api/v1/me/access-keys/:id` | Revoke a key (takes effect immediately) |
+
+Up to 10 keys per identity. Secrets are not stored: they are derived from a server master key (`ACCESS_KEY_SECRET`, or an auto-generated `access_key.secret` in `DROPHERE_DATA_DIR`). Replacing the master key revokes every key.
+
+### Quick start
+
+```shell
+# AWS CLI
+aws configure set aws_access_key_id DH... --profile drophere
+aws configure set aws_secret_access_key ... --profile drophere
+aws configure set region us-east-1 --profile drophere
+
+aws --profile drophere --endpoint-url https://drophere.io/s3 s3 ls                    # your rooms
+aws --profile drophere --endpoint-url https://drophere.io/s3 s3 sync ./data s3://201238/data/
+aws --profile drophere --endpoint-url https://drophere.io/s3 s3 cp s3://201238/data/a.csv .
+```
+
+```python
+import boto3
+from botocore.config import Config
+
+s3 = boto3.client(
+    's3',
+    endpoint_url='https://drophere.io/s3',
+    aws_access_key_id='DH...',
+    aws_secret_access_key='...',
+    region_name='us-east-1',
+    config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}),
+)
+s3.upload_file('report.pdf', '201238', 'docs/report.pdf')
+url = s3.generate_presigned_url('get_object', Params={'Bucket': '201238', 'Key': 'docs/report.pdf'}, ExpiresIn=3600)
+```
+
+```ini
+# rclone (rclone.conf)
+[drophere]
+type = s3
+provider = Other
+access_key_id = DH...
+secret_access_key = ...
+endpoint = https://drophere.io/s3
+force_path_style = true
+```
+
+Clients that cannot use an endpoint with a path (`/s3`) can use a dedicated host instead: set `S3_HOST=s3.drophere.io`, point that host at the same server, and use `https://s3.drophere.io` as the endpoint.
+
+### Supported operations
+
+| Area | Operations |
+|------|------------|
+| Service | `ListBuckets` (rooms you own) |
+| Bucket | `HeadBucket`, `GetBucketLocation`, `ListObjects`, `ListObjectsV2` (prefix, delimiter, pagination, `encoding-type=url`), `DeleteObjects`, `ListMultipartUploads`, `GetBucketVersioning` / `GetBucketAcl` (fixed answers) |
+| Object | `GetObject` (Range, `If-Match` / `If-None-Match` / `If-Modified-Since` / `If-Unmodified-Since`, `response-*` overrides), `HeadObject`, `PutObject` (up to 5 GB, `Content-MD5`, `x-amz-meta-*`), `CopyObject` (within or across rooms; shards are reused, not copied), `DeleteObject` |
+| Multipart | `CreateMultipartUpload`, `UploadPart`, `CompleteMultipartUpload`, `AbortMultipartUpload`, `ListParts` |
+| Auth | Signature V4 (header, presigned URLs, signed and unsigned `aws-chunked` streaming with checksum trailers); Signature V2 for legacy tools and presigned URLs |
+
+Not supported: creating or deleting buckets (create rooms on the website or with the MCP `create_room` tool; rooms are removed when they expire), versioning, object lock, ACL / tagging / policy writes, `UploadPartCopy` and browser `POST` uploads.
+
+### Notes
+
+- **Room passwords**: send the password in the `x-room-password` header (or the `x-room-password` query parameter for presigned URLs). The owner's key never needs it. With boto3 you can add it with an event hook: `s3.meta.events.register('before-sign.s3', lambda request, **kw: request.headers.__setitem__('x-room-password', 'secret'))`.
+- **Anonymous access**: unsigned requests can read rooms that have no password (the same rooms anyone with the room number can open on the website). Every write needs a key.
+- **Keys**: the same rules as the website apply — no empty folder names, no leading `.`, at most 16 folder levels. Keys ending in `/` (folder markers) are accepted and ignored, because folders exist through their files.
+- **ETag**: the MD5 of the content for files written through S3 or MCP; files uploaded in the browser get an ETag ending in `-1`, which S3 clients do not treat as an MD5.
+- **Deleting** works like the website: the file goes to the room's trash and can be restored there for 10 seconds.
+- **Capacity**: uploads are checked against the room's storage (`FREE_ROOM_GB`, or the paid plan) and fail with `QuotaExceeded` when the room is full.
+- **Multipart uploads** keep their parts in `DROPHERE_DATA_DIR/s3-multipart/` until they are completed or aborted (unfinished uploads are removed after 7 days), so that directory needs room for the largest upload. Completing a large upload can take a while; the server keeps the connection alive the way S3 does.
+- **Reverse proxy**: pass the original `Host` header (or `X-Forwarded-Host`), allow large bodies and turn off request buffering, for example in nginx `client_max_body_size 0; proxy_request_buffering off; proxy_read_timeout 3600s;`.
+
+## MCP Server
+
+DropHere is also a [Model Context Protocol](https://modelcontextprotocol.io) server, so AI assistants can create rooms and read and write files. It uses the Streamable HTTP transport (stateless JSON responses) at:
+
+```
+https://<your-site>/api/v1/mcp
+```
+
+Authenticate with the **MCP token** shown when you create an access key (`<Access Key ID>.<Secret>`), sent as `Authorization: Bearer <token>`. Without a token the server is read-only for rooms that have no password.
+
+```shell
+# Claude Code
+claude mcp add --transport http drophere https://drophere.io/api/v1/mcp --header "Authorization: Bearer DH....xxxx"
+```
+
+```json
+{
+  "mcpServers": {
+    "drophere": {
+      "type": "http",
+      "url": "https://drophere.io/api/v1/mcp",
+      "headers": { "Authorization": "Bearer DH....xxxx" }
+    }
+  }
+}
+```
+
+| Tool | Description |
+|------|-------------|
+| `list_rooms` | Rooms you own and public rooms (`mine: true` for your own only) |
+| `create_room` | New room: `name`, `minutes` (10 / 60 / 1440 / 10080, default 1440), `listed` (default `false`), `uploadPolicy` (default `owner`), `allowDownload`, `password` |
+| `get_room` | Settings, expiry, storage used and capacity |
+| `list_files` | Files in a room, optionally under a `prefix` |
+| `read_file` | Text as text, PNG / JPEG / GIF / WebP as images, other files as base64 (up to 10 MB) |
+| `write_file` | Create or replace a file from text or base64 (up to 25 MB) |
+| `delete_file` | Delete a file (uploader or room owner) |
+| `get_file_url` | Presigned S3 URL to download (`GET`) or upload (`PUT`) a file of any size directly |
+
+Every tool that takes a room also accepts `password` for password-protected rooms. Rights are the same as on the website and through S3.
+
 ## API Reference
 
 ### Upload File
