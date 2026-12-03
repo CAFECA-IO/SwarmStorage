@@ -201,6 +201,7 @@ Not supported: creating or deleting buckets (create rooms on the website or with
 ### Notes
 
 - **Room passwords**: send the password in the `x-room-password` header (or the `x-room-password` query parameter for presigned URLs). The owner's key never needs it. With boto3 you can add it with an event hook: `s3.meta.events.register('before-sign.s3', lambda request, **kw: request.headers.__setitem__('x-room-password', 'secret'))`.
+- **Password guessing** is limited: after 10 wrong passwords for one room from the same address in 15 minutes, 30 from the same address in an hour, or 100 for one room from anywhere in an hour, new attempts get `SlowDown` (HTTP 503; the web API answers `429`) until the window passes. People who already entered the right password keep working. The limit per address relies on the reverse proxy setting `X-Forwarded-For` (or `X-Real-IP`).
 - **Anonymous access**: unsigned requests can read rooms that have no password (the same rooms anyone with the room number can open on the website). Every write needs a key.
 - **Keys**: the same rules as the website apply — no empty folder names, no leading `.`, at most 16 folder levels. Keys ending in `/` (folder markers) are accepted and ignored, because folders exist through their files.
 - **ETag**: the MD5 of the content for files written through S3 or MCP; files uploaded in the browser get an ETag ending in `-1`, which S3 clients do not treat as an MD5.
@@ -248,6 +249,12 @@ claude mcp add --transport http drophere https://drophere.io/api/v1/mcp --header
 | `get_file_url` | Presigned S3 URL to download (`GET`) or upload (`PUT`) a file of any size directly |
 
 Every tool that takes a room also accepts `password` for password-protected rooms. Rights are the same as on the website and through S3.
+
+## Room Passwords
+
+Room passwords are 6 to 128 characters and are stored as salted scrypt hashes (`scrypt$N$r$p$salt$hash` in the room's `_config.json`). Rooms created before this change keep their old unsalted hash until someone next enters the right password, at which point it is rehashed automatically. Wrong passwords are rate limited per address and per room (see the S3 notes above for the numbers), so run the server behind a reverse proxy that sets `X-Forwarded-For`.
+
+Only the room owner can set or remove the password and change how long the room is kept, through `PATCH /api/v1/room/:id/settings` (retention 10 minutes to 7 days). Longer retention comes only from a confirmed payment. The old `POST /api/v1/room/:id/expiration` and `POST` / `DELETE /api/v1/room/:id/password` endpoints were removed; their `GET` forms still report the expiry and whether a password is set.
 
 ## API Reference
 

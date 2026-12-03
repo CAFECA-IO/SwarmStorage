@@ -5,6 +5,8 @@ import {
   canUpload,
   hashPassword,
   isRoomOwner,
+  isValidNewPassword,
+  MIN_PASSWORD_LENGTH,
   isValidRoomId,
   readRoomConfig,
   uploaderIdFor,
@@ -220,8 +222,8 @@ export async function createRoom(options: {
   const minutes = Number(options.minutes);
   if (!RETENTION_MINUTES.includes(minutes)) return { error: 'Invalid retention' };
   if (options.uploadPolicy !== 'owner' && options.uploadPolicy !== 'everyone') return { error: 'Invalid upload policy' };
-  if (options.password !== undefined && options.password !== null && (typeof options.password !== 'string' || options.password.length > 128)) {
-    return { error: 'Invalid password' };
+  if (options.password !== undefined && options.password !== null && options.password !== '' && !isValidNewPassword(options.password)) {
+    return { error: `The password must be ${MIN_PASSWORD_LENGTH} to 128 characters` };
   }
 
   await fs.mkdir(ROOM_BASE_DIR, { recursive: true });
@@ -243,7 +245,7 @@ export async function createRoom(options: {
       createdAt: now,
       expiration: { expiresAt: now + minutes * 60 * 1000, setAt: now, minutes },
     };
-    if (typeof options.password === 'string' && options.password) config.passwordHash = hashPassword(options.password);
+    if (typeof options.password === 'string' && options.password) config.passwordHash = await hashPassword(options.password);
     // Info: (20261122 - Luphia) 收費房：先記下價格，只有房主上傳；延長到 30 天以上並設定收款地址後才開始賣
     if (options.paidPrice) {
       config.uploadPolicy = 'owner';
@@ -342,8 +344,8 @@ export async function updateRoomSettings(
   }
   if ('password' in patch) {
     if (patch.password === null || patch.password === '') delete next.passwordHash;
-    else if (typeof patch.password === 'string' && patch.password.length <= 128) next.passwordHash = hashPassword(patch.password);
-    else return { error: 'Invalid password' };
+    else if (isValidNewPassword(patch.password)) next.passwordHash = await hashPassword(patch.password);
+    else return { error: `The password must be ${MIN_PASSWORD_LENGTH} to 128 characters` };
   }
   if ('minutes' in patch) {
     const minutes = Number(patch.minutes);

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { jsonFail, jsonOk } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
-import { checkRoomAccess, memberHashFromRequest } from '@/lib/room_access';
+import { checkRoomAccess, clientIdFrom, memberHashFromRequest } from '@/lib/room_access';
 import { findChrome, renderPdf } from '@/lib/pdf_server';
 
 export const dynamic = 'force-dynamic';
@@ -17,7 +17,7 @@ const recent = new Map<string, number[]>();
  */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ room_id: string }> }) {
   const { room_id: roomId } = await params;
-  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHashFromRequest(request.headers));
+  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHashFromRequest(request.headers), clientIdFrom(request.headers));
   if (!access.ok) return jsonFail(access.code, access.message);
   return jsonOk({ available: !!findChrome() });
 }
@@ -31,7 +31,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ room_id: string }> }) {
   const { room_id: roomId } = await params;
   const memberHash = memberHashFromRequest(request.headers);
-  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash);
+  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers));
   if (!access.ok) return jsonFail(access.code, access.message);
   if (!findChrome()) return jsonFail(ApiCode.SERVER_ERROR, 'PDF rendering is not available on this server', { status: 501 });
 

@@ -126,8 +126,9 @@ export default function RoomSettingsPanel({ section, settings, saving, error, on
               type="password"
               autoComplete="new-password"
               value={password}
+              minLength={6}
               maxLength={128}
-              placeholder={settings.hasPassword ? 'New password' : 'Set a password'}
+              placeholder={settings.hasPassword ? 'New password (6+ characters)' : 'Set a password (6+ characters)'}
               onChange={e => setPassword(e.target.value)}
               className="h-10 min-w-0 flex-1 rounded-lg border border-white/10 bg-slate-950 px-3 text-[13px] text-slate-100 pointer-coarse:text-base outline-none placeholder:text-slate-500 focus:ring-2 focus:ring-blue-500/40"
             />

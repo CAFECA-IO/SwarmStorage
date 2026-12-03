@@ -2,7 +2,7 @@ import type { NextRequest } from 'next/server';
 import { name as packageName, version as packageVersion } from '@/package';
 import { resolveAccessKey, resolveBearerToken, type IAccessKeyRecord } from '@/lib/access_keys';
 import { createRoom, getRoomSettings, isValidFilename, listRooms, RETENTION_MINUTES } from '@/lib/room_store';
-import { isValidRoomId } from '@/lib/room_access';
+import { clientIdFrom, isValidRoomId } from '@/lib/room_access';
 import { capacityBytes, usedBytesOf } from '@/lib/room_paid';
 import {
   bytesIterable,
@@ -44,6 +44,7 @@ interface IJsonRpcMessage {
 interface IToolContext {
   key: IAccessKeyRecord | null;
   origin: string;
+  client: string | null;
 }
 
 type TContent =
@@ -83,7 +84,7 @@ export const TOOLS = [
         listed: { type: 'boolean', description: 'Show the room on the public room list. Default false' },
         uploadPolicy: { type: 'string', enum: ['owner', 'everyone'], description: 'Who can upload. Default owner' },
         allowDownload: { type: 'boolean', description: 'Allow others to download new files. Default true' },
-        password: { type: 'string', description: 'Optional room password' },
+        password: { type: 'string', minLength: 6, maxLength: 128, description: 'Optional room password (6 to 128 characters)' },
       },
     },
   },
@@ -177,7 +178,7 @@ const pathArg = (args: Record<string, unknown>) => {
 const passwordArg = (args: Record<string, unknown>) => (typeof args.password === 'string' && args.password ? args.password : null);
 
 async function room(ctx: IToolContext, args: Record<string, unknown>): Promise<IRoomContext> {
-  const opened = await openRoom(roomArg(args), ctx.key?.memberHash ?? null, passwordArg(args), ctx.key?.handle ?? null);
+  const opened = await openRoom(roomArg(args), ctx.key?.memberHash ?? null, passwordArg(args), ctx.key?.handle ?? null, ctx.client);
   if (!opened.ok) throw new ToolError(opened.message);
   return opened.ctx;
 }
@@ -442,7 +443,7 @@ export async function handleMcpPost(request: NextRequest): Promise<Response> {
   } catch {
     return json(rpcError(null, -32700, 'Parse error'), 400);
   }
-  const ctx: IToolContext = { key, origin: publicOrigin(request) };
+  const ctx: IToolContext = { key, origin: publicOrigin(request), client: clientIdFrom(request.headers) };
   if (Array.isArray(body)) {
     if (body.length === 0) return json(rpcError(null, -32600, 'Invalid Request'), 400);
     const responses = (await Promise.all(body.map(m => handleMessage(m as IJsonRpcMessage, ctx)))).filter(Boolean);

@@ -1,5 +1,5 @@
 import { randomBytes } from 'crypto';
-import { isValidRoomId } from '@/lib/room_access';
+import { clientIdFrom, isValidRoomId } from '@/lib/room_access';
 import { listRooms } from '@/lib/room_store';
 import {
   checkWrite,
@@ -69,6 +69,7 @@ type TS3Code =
   | 'QuotaExceeded'
   | 'RequestTimeTooSkewed'
   | 'SignatureDoesNotMatch'
+  | 'SlowDown'
   | 'XAmzContentSHA256Mismatch';
 
 const STATUS: Record<TS3Code, number> = {
@@ -102,6 +103,7 @@ const STATUS: Record<TS3Code, number> = {
   QuotaExceeded: 403,
   RequestTimeTooSkewed: 403,
   SignatureDoesNotMatch: 403,
+  SlowDown: 503,
   XAmzContentSHA256Mismatch: 400,
 };
 
@@ -490,7 +492,7 @@ async function copyObjectResponse(req: IReq, ctx: IRoomContext, memberHash: stri
   let sourceCtx: IRoomContext = ctx;
   if (sourceBucket !== ctx.roomId) {
     if (!isValidRoomId(sourceBucket)) return s3Error(req, 'NoSuchBucket', 'The specified source room does not exist');
-    const opened = await openRoom(sourceBucket, memberHash, req.headers.get('x-amz-copy-source-room-password'), uploaderName);
+    const opened = await openRoom(sourceBucket, memberHash, req.headers.get('x-amz-copy-source-room-password'), uploaderName, clientIdFrom(req.headers));
     if (!opened.ok) return fromObjectError(req, opened);
     sourceCtx = opened.ctx;
   }
@@ -746,7 +748,7 @@ export async function handleS3(request: Request): Promise<Response> {
       return s3Error(req, 'NoSuchBucket', 'Bucket names are 6-digit DropHere room numbers');
     }
     const password = req.headers.get('x-room-password') ?? req.query.get('x-room-password') ?? null;
-    const opened = await openRoom(req.bucket, memberHash, password, uploaderName);
+    const opened = await openRoom(req.bucket, memberHash, password, uploaderName, clientIdFrom(req.headers));
     if (!opened.ok) return fromObjectError(req, opened);
     if (!req.key) return await bucketRequest(request, req, opened.ctx);
     return await objectRequest(request, req, opened.ctx, payloadHash, signing, memberHash, uploaderName);

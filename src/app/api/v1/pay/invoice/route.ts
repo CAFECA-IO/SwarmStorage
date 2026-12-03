@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { jsonFail, jsonOk } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
-import { checkRoomAccess, memberHashFromRequest } from '@/lib/room_access';
+import { checkRoomAccess, clientIdFrom, memberHashFromRequest } from '@/lib/room_access';
 import { sessionFromHeaders } from '@/lib/auth_session';
 import { openInvoice } from '@/lib/pay_rooms';
 import { checkInvoice, getInvoice, publicInvoice } from '@/lib/pay_server';
@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
   }
   const roomId = typeof body.roomId === 'string' ? body.roomId : '';
   const memberHash = memberHashFromRequest(request.headers);
-  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash);
+  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers));
   if (!access.ok) return jsonFail(access.code, access.message);
   const session = sessionFromHeaders(request.headers);
   try {

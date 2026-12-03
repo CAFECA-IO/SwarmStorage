@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { refreshGate } from '@/lib/room_paid';
 import { jsonOk, jsonFail } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
-import { checkRoomAccess, memberHashFromRequest } from '@/lib/room_access';
+import { checkRoomAccess, clientIdFrom, memberHashFromRequest } from '@/lib/room_access';
 import { issueChatToken, onlineCount } from '@/lib/chat_hub';
 import { sessionFromHeaders } from '@/lib/auth_session';
 
@@ -20,7 +20,7 @@ export async function POST(
   try {
     const { room_id: roomId } = await params;
     const memberHash = memberHashFromRequest(request.headers);
-    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash);
+    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers));
     if (!access.ok) return jsonFail(access.code, access.message);
 
     // Info: (20261108 - Luphia) 以 CAFECA 登入且同意提供代稱時，以代稱作為暱稱

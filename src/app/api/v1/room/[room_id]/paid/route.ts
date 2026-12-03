@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { jsonFail, jsonOk } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
-import { checkRoomAccess, memberHashFromRequest, type IRoomConfig } from '@/lib/room_access';
+import { checkRoomAccess, clientIdFrom, memberHashFromRequest, type IRoomConfig } from '@/lib/room_access';
 import { sessionFromHeaders } from '@/lib/auth_session';
 import { listRoomFiles } from '@/lib/room_store';
 import { broadcastRoomEvent } from '@/lib/chat_hub';
@@ -17,7 +17,7 @@ const challengeKey = (roomId: string, memberHash: string) => `payout:${roomId}:$
 
 async function ownerAccess(request: NextRequest, roomId: string) {
   const memberHash = memberHashFromRequest(request.headers);
-  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash);
+  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers));
   if (!access.ok) return { error: jsonFail(access.code, access.message) } as const;
   if (!access.isOwner || !memberHash) return { error: jsonFail(ApiCode.FORBIDDEN, 'Only the room owner can change paid access') } as const;
   return { access, memberHash } as const;

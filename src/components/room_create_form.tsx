@@ -184,12 +184,13 @@ export default function RoomCreateForm({ variant, onCreated, onCancel }: IRoomCr
         aria-label="Room password"
         type="password"
         value={password}
+        minLength={6}
         maxLength={128}
         autoComplete="new-password"
         onChange={e => setPassword(e.target.value)}
         className="h-11 rounded-xl border border-white/10 bg-slate-950 px-3 text-sm text-slate-100 pointer-coarse:text-base outline-none focus:ring-2 focus:ring-blue-500/40"
       />
-      <span className="text-[11px] text-slate-500">Password rooms still appear in the list with a lock.</span>
+      <span className="text-[11px] text-slate-500">At least 6 characters. Password rooms still appear in the list with a lock.</span>
     </label>
   );
 

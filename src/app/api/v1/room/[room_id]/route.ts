@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { jsonOk, jsonFail } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
-import { checkRoomAccess, memberHashFromRequest } from '@/lib/room_access';
+import { checkRoomAccess, clientIdFrom, memberHashFromRequest } from '@/lib/room_access';
 import { sessionFromHeaders } from '@/lib/auth_session';
 import { listRoomFiles, saveFileMetadata, type TFileMetadata } from '@/lib/room_store';
 import { hasContentAccess, redactFiles } from '@/lib/room_paid';
@@ -21,7 +21,7 @@ export async function POST(
   try {
     const { room_id: roomId } = await params;
     const memberHash = memberHashFromRequest(request.headers);
-    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash);
+    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers));
     if (!access.ok) return jsonFail(access.code, access.message);
 
     let metadata: TFileMetadata;
@@ -61,7 +61,7 @@ export async function GET(
   try {
     const { room_id: roomId } = await params;
     // Info: (20261105 - Luphia) 共用房間存取檢查：房號格式、存在、到期、密碼 (房主免密碼)
-    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHashFromRequest(request.headers));
+    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHashFromRequest(request.headers), clientIdFrom(request.headers));
     if (!access.ok) return jsonFail(access.code, access.message);
     const files = await listRoomFiles(access.roomPath);
     // Info: (20261120 - Luphia) 付費房沒買的人：只給檔名與大小 (不含分片) 與免費預覽檔

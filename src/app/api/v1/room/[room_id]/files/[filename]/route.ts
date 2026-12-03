@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { jsonOk, jsonFail } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
-import { checkRoomAccess, memberHashFromRequest } from '@/lib/room_access';
+import { checkRoomAccess, clientIdFrom, memberHashFromRequest } from '@/lib/room_access';
 import { deleteFile, isValidFilename } from '@/lib/room_store';
 
 export const dynamic = 'force-dynamic';
@@ -27,7 +27,7 @@ export async function DELETE(
     const filename = safeDecode(rawName);
     if (!isValidFilename(filename)) return jsonFail(ApiCode.VALIDATION_ERROR, 'Invalid filename');
     const memberHash = memberHashFromRequest(request.headers);
-    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash);
+    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers));
     if (!access.ok) return jsonFail(access.code, access.message);
 
     const result = await deleteFile(roomId, access.roomPath, access.config, memberHash, filename);

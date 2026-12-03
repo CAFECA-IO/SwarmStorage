@@ -31,7 +31,7 @@ const IPFS_READ_TIMEOUT_MS = 60 * 1000;
 const IPFS_WRITE_ATTEMPTS = 3;
 export const MAX_OBJECT_SIZE = 5 * 1024 * GB;
 
-export type TObjectErrorCode = 'NoSuchBucket' | 'NoSuchKey' | 'AccessDenied' | 'InvalidArgument' | 'EntityTooLarge' | 'QuotaExceeded' | 'BadDigest';
+export type TObjectErrorCode = 'NoSuchBucket' | 'NoSuchKey' | 'AccessDenied' | 'InvalidArgument' | 'EntityTooLarge' | 'QuotaExceeded' | 'BadDigest' | 'SlowDown';
 
 export interface IObjectError {
   ok: false;
@@ -63,11 +63,18 @@ export interface IObjectInfo {
 
 const fail = (code: TObjectErrorCode, message: string): IObjectError => ({ ok: false, code, message });
 
-export async function openRoom(roomId: string, memberHash: string | null, password: string | null, uploaderName: string | null = null): Promise<{ ok: true; ctx: IRoomContext } | IObjectError> {
-  const access = await checkRoomAccess(roomId, password, memberHash);
+export async function openRoom(
+  roomId: string,
+  memberHash: string | null,
+  password: string | null,
+  uploaderName: string | null = null,
+  client: string | null = null
+): Promise<{ ok: true; ctx: IRoomContext } | IObjectError> {
+  const access = await checkRoomAccess(roomId, password, memberHash, client);
   if (!access.ok) {
+    if (access.code === ApiCode.RATE_LIMIT) return fail('SlowDown', access.message);
     if (access.code === ApiCode.UNAUTHORIZED) {
-      return fail('AccessDenied', password ? 'Invalid room password' : 'This room has a password. Send it in the x-room-password header (or sign with the room owner\'s access key).');
+      return fail('AccessDenied', password ? 'Invalid room password' : 'This room has a password. Send it in the x-room-password header (S3) or the password argument (MCP), or use the room owner\'s access key.');
     }
     return fail('NoSuchBucket', access.message === 'Room expired' ? 'The room has expired' : 'The specified room does not exist');
   }

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { jsonFail, jsonOk } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
-import { checkRoomAccess, memberHashFromRequest } from '@/lib/room_access';
+import { checkRoomAccess, clientIdFrom, memberHashFromRequest } from '@/lib/room_access';
 import { issueChallenge, verifyChallenge } from '@/lib/pay_server';
 import { restoreByWallet } from '@/lib/room_paid';
 
@@ -16,7 +16,7 @@ const keyOf = (roomId: string, memberHash: string) => `restore:${roomId}:${membe
 export async function GET(request: NextRequest) {
   const roomId = request.nextUrl.searchParams.get('roomId') || '';
   const memberHash = memberHashFromRequest(request.headers);
-  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash);
+  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers));
   if (!access.ok) return jsonFail(access.code, access.message);
   if (!memberHash) return jsonFail(ApiCode.UNAUTHORIZED, 'Missing member key');
   return jsonOk({ message: issueChallenge(keyOf(roomId, memberHash), `Drop Here: restore my access to room ${roomId}`) });
@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
   }
   const roomId = typeof body.roomId === 'string' ? body.roomId : '';
   const memberHash = memberHashFromRequest(request.headers);
-  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash);
+  const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers));
   if (!access.ok) return jsonFail(access.code, access.message);
   if (!memberHash) return jsonFail(ApiCode.UNAUTHORIZED, 'Missing member key');
   if (!verifyChallenge(keyOf(roomId, memberHash), body.address, body.signature)) return jsonFail(ApiCode.UNAUTHORIZED, 'The signature could not be verified. Try again.');

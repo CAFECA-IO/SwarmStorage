@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { jsonOk, jsonFail } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
-import { checkRoomAccess, memberHashFromRequest } from '@/lib/room_access';
+import { checkRoomAccess, clientIdFrom, memberHashFromRequest } from '@/lib/room_access';
 import { getRoomSettings, listRoomFiles, publicSettings, updateRoomSettings } from '@/lib/room_store';
 import { payInfoFor } from '@/lib/room_paid';
 import { ensureWatching, payConfig } from '@/lib/pay_server';
@@ -22,7 +22,7 @@ export async function GET(
   try {
     const { room_id: roomId } = await params;
     const memberHash = memberHashFromRequest(request.headers);
-    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash);
+    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers));
     if (!access.ok) return jsonFail(access.code, access.message);
     // Info: (20261120 - Luphia) 方案、容量、付費進房與自己的權限 (付費房沒買的人為 locked)
     ensureWatching().catch(() => undefined);
@@ -45,7 +45,7 @@ export async function PATCH(
   try {
     const { room_id: roomId } = await params;
     const memberHash = memberHashFromRequest(request.headers);
-    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash);
+    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers));
     if (!access.ok) return jsonFail(access.code, access.message);
     if (!access.isOwner) return jsonFail(ApiCode.FORBIDDEN, 'Only the room owner can change settings');
 
