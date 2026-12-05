@@ -10,6 +10,7 @@ import { getFileKind } from '@/lib/file_types';
 import { useDocSession, type IDocPerson } from '@/lib/use_doc_session';
 import type { IRoomChat } from '@/lib/use_room_chat';
 import type { TDocAccess, TSectionStatus } from '@/lib/doc_hub';
+import { ApiCode } from '@/lib/status';
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
@@ -151,6 +152,28 @@ interface IEditing {
 }
 
 type TPanel = 'sections' | 'comments' | 'history' | 'pdf';
+
+// Info: (20261204 - Luphia) 編輯中的內容備份在這台瀏覽器 (關閉分頁、斷線或伺服器重啟時仍可找回)
+interface IDraftBackup extends Omit<IEditing, 'caret'> {
+  at: number;
+}
+const backupKey = (roomId: string, filename: string) => `drophere.docDraft:${roomId}:${filename}`;
+function readBackup(roomId: string, filename: string): IDraftBackup | null {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(backupKey(roomId, filename)) || 'null') as IDraftBackup | null;
+    return parsed && typeof parsed.draft === 'string' && typeof parsed.id === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+function writeBackup(roomId: string, filename: string, backup: IDraftBackup | null) {
+  try {
+    if (backup) window.localStorage.setItem(backupKey(roomId, filename), JSON.stringify(backup));
+    else window.localStorage.removeItem(backupKey(roomId, filename));
+  } catch {
+    // Info: (20261204 - Luphia) 無法使用 localStorage (隱私模式等)：只靠伺服器
+  }
+}
 
 /**
  * Info: (20261118 - Luphia)
@@ -328,39 +351,143 @@ export default function DocEditor({ roomId, password, filename, createSource, ch
   useEffect(() => {
     if (!editingId || editingId === NEW_BLOCK || blocks.some(b => b.id === editingId)) return;
     const timer = setTimeout(() => {
-      setEditing(null);
-      onToast('The part you were editing was removed by someone else.', 'error');
+      // Info: (20261204 - Luphia) 保留寫到一半的內容，改為加在文件最後的新段落
+      setEditing(prev =>
+        prev && prev.id === editingId ? { ...prev, id: NEW_BLOCK, afterId: blocks[blocks.length - 1]?.id ?? null, original: '', caret: 'end' } : prev
+      );
+      onToast('The part you were editing was removed by someone else. Your text is kept as a new part — press Esc to add it.', 'info');
     }, 0);
     return () => clearTimeout(timer);
   }, [blocks, editingId, onToast]);
 
-  const commitEditing = useCallback(async () => {
+  // Info: (20261204 - Luphia) 編輯中的內容只有在伺服器確認後才清掉；送不出去時留在編輯框 (或改為新段落)，絕不丟棄
+  const blocksRef = useRef(blocks);
+  useEffect(() => {
+    blocksRef.current = blocks;
+  });
+  const commitEditing = useCallback(async (): Promise<boolean> => {
     const current = editing;
-    if (!current) return;
+    if (!current) return true;
     setEditing(null);
     setImagePicker(false);
     setMathPreview(null);
     setMermaidPreview(null);
     const draft = current.draft.replace(/\s+$/, '');
     const isSlash = /^\/\S*$/.test(draft.trim());
+    const lastId = () => blocksRef.current[blocksRef.current.length - 1]?.id ?? null;
+    const keep = (message: string, patch: Partial<IEditing> = {}) => {
+      setEditing(prev => prev ?? { ...current, ...patch, caret: 'end' });
+      onToast(message, 'error');
+      return false;
+    };
     if (current.id === NEW_BLOCK) {
-      if (!draft.trim() || isSlash) return;
-      const result = await act({ action: 'insert', afterId: current.afterId, text: draft });
-      if (!result.ok) onToast(result.message, 'error');
-      return;
+      if (!draft.trim() || isSlash) return true;
+      let result = await act({ action: 'insert', afterId: current.afterId, text: draft });
+      // Info: (20261204 - Luphia) 要接在後面的段落被刪了：改加在文件最後
+      if (!result.ok && result.code === ApiCode.NOT_FOUND) result = await act({ action: 'insert', afterId: lastId(), text: draft });
+      if (result.ok) return true;
+      return keep(`Not saved yet (${result.message}). Your text is still here — press Esc to try again.`, { afterId: lastId() });
     }
     if (draft === current.original.replace(/\s+$/, '') || isSlash) {
       act({ action: 'unlock', id: current.id });
+      return true;
+    }
+    const result = await act({ action: 'commit', id: current.id, text: draft, base: current.original });
+    if (result.ok) return true;
+    if (result.code === ApiCode.CONFLICT || result.code === ApiCode.VALIDATION_ERROR) {
+      // Info: (20261204 - Luphia) 這段被別人改了、刪了或正在編輯：把自己的版本加在它下面 (或文件最後)，兩個版本都留著
+      const stillThere = blocksRef.current.some(b => b.id === current.id);
+      const afterId = stillThere ? current.id : lastId();
+      const added = await act({ action: 'insert', afterId, text: draft });
+      if (added.ok) {
+        onToast(stillThere ? 'Someone else changed this part while you were editing — your version was added right below it.' : 'This part was removed while you were editing — your text was added as a new part.', 'info');
+        return true;
+      }
+      return keep(`Not saved yet (${added.message}). Your text is still here as a new part — press Esc to try again.`, { id: NEW_BLOCK, afterId, original: '' });
+    }
+    return keep(`Not saved yet (${result.message}). Your text is still here — press Esc to try again.`);
+  }, [act, editing, onToast]);
+
+  // Info: (20261204 - Luphia) 備份編輯中的內容；成功送出 (不在編輯) 時清除
+  const restoredBackup = useRef(false);
+  const [backup, setBackup] = useState<IDraftBackup | null>(null);
+  useEffect(() => {
+    if (!restoredBackup.current) return;
+    if (editing && editing.draft.replace(/\s+$/, '') !== editing.original.replace(/\s+$/, '')) {
+      writeBackup(roomId, filename, { id: editing.id, afterId: editing.afterId, draft: editing.draft, original: editing.original, at: Date.now() });
+    } else if (!editing) {
+      writeBackup(roomId, filename, null);
+    }
+  }, [editing, filename, roomId]);
+  // Info: (20261204 - Luphia) 文件載入後檢查有沒有上次沒送出的內容
+  const ready = status === 'ready';
+  useEffect(() => {
+    if (!ready || restoredBackup.current) return;
+    restoredBackup.current = true;
+    const found = readBackup(roomId, filename);
+    if (!found) return;
+    const block = blocksRef.current.find(b => b.id === found.id);
+    // Info: (20261204 - Luphia) 內容已經在文件裡 (送出成功但沒來得及清除備份)：不用提示
+    if ((block && block.text === found.draft.replace(/\s+$/, '')) || blocksRef.current.some(b => b.text === found.draft.replace(/\s+$/, ''))) {
+      writeBackup(roomId, filename, null);
       return;
     }
-    const result = await act({ action: 'commit', id: current.id, text: draft });
-    if (!result.ok) onToast(result.message, 'error');
-  }, [act, editing, onToast]);
+    const timer = setTimeout(() => setBackup(found), 0);
+    return () => clearTimeout(timer);
+  }, [filename, ready, roomId]);
+
+  // Info: (20261204 - Luphia) 離開文件 (卸載) 或關閉頁面時，補送編輯中的內容 (keepalive)；送不到也還有本機備份
+  const editingRef = useRef(editing);
+  useEffect(() => {
+    editingRef.current = editing;
+  });
+  useEffect(() => {
+    const flush = () => {
+      const current = editingRef.current;
+      if (!current) return;
+      const draft = current.draft.replace(/\s+$/, '');
+      if (!draft.trim() || draft === current.original.replace(/\s+$/, '')) return;
+      if (current.id === NEW_BLOCK) act({ action: 'insert', afterId: current.afterId, text: draft, keepalive: true });
+      else act({ action: 'commit', id: current.id, text: draft, base: current.original, keepalive: true });
+    };
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [act]);
+
+  const restoreBackup = async () => {
+    const found = backup;
+    setBackup(null);
+    if (!found) return;
+    if (editing && !(await commitEditing())) return;
+    const block = blocksRef.current.find(b => b.id === found.id);
+    if (block && block.text === found.original && found.id !== NEW_BLOCK && canEditBlock(found.id) && !lockedByOther(found.id)) {
+      const result = await act({ action: 'lock', id: found.id });
+      if (result.ok) {
+        setEditing({ id: found.id, afterId: null, draft: found.draft, original: String(result.data.text ?? found.original), caret: 'end' });
+        return;
+      }
+    }
+    // Info: (20261204 - Luphia) 原本那段已經變了：當作新段落加在原位置後面 (或文件最後)
+    setEditing({ id: NEW_BLOCK, afterId: block ? block.id : (found.afterId && blocksRef.current.some(b => b.id === found.afterId) ? found.afterId : lastBlockId()), draft: found.draft, original: '', caret: 'end' });
+  };
+  const discardBackup = () => {
+    setBackup(null);
+    writeBackup(roomId, filename, null);
+  };
+  const lastBlockId = () => blocksRef.current[blocksRef.current.length - 1]?.id ?? null;
+
+  const closeEditor = async () => {
+    if (editing && !(await commitEditing())) return;
+    onClose();
+  };
 
   const startEditing = async (id: string, caret: 'start' | 'end' = 'end') => {
     if (editing) {
       if (editing.id === id) return;
-      await commitEditing();
+      if (!(await commitEditing())) return;
     }
     const lock = lockedByOther(id);
     if (lock) {
@@ -383,7 +510,7 @@ export default function DocEditor({ roomId, password, filename, createSource, ch
 
   const startNew = async () => {
     const afterId = blocks.length ? blocks[blocks.length - 1].id : null;
-    if (editing) await commitEditing();
+    if (editing && !(await commitEditing())) return;
     if (!(afterId ? canEditBlock(afterId) : canEditAll)) {
       onToast('You can only add to the sections assigned to you.', 'info');
       return;
@@ -551,7 +678,7 @@ export default function DocEditor({ roomId, password, filename, createSource, ch
 
   const downloadPdf = async () => {
     if (!doc) return;
-    if (editing) await commitEditing();
+    if (editing && !(await commitEditing())) return;
     setPdfState('building');
     try {
       const { html, title } = await renderDocumentHtml(source, settings, assets, filename.replace(/\.(md|markdown)$/i, ''));
@@ -1186,7 +1313,7 @@ export default function DocEditor({ roomId, password, filename, createSource, ch
         <header className="flex items-center gap-2 border-b border-white/10 px-2 py-2 sm:gap-3 sm:px-4 lg:px-6">
           <button
             type="button"
-            onClick={onClose}
+            onClick={closeEditor}
             aria-label="Back to room"
             className="inline-flex h-10 min-w-10 items-center justify-center rounded-lg px-2 text-[13px] text-slate-400 hover:bg-white/5 hover:text-slate-200"
           >
@@ -1222,7 +1349,7 @@ export default function DocEditor({ roomId, password, filename, createSource, ch
                 setMarkdownDraft(null);
                 return;
               }
-              if (editing) await commitEditing();
+              if (editing && !(await commitEditing())) return;
               setMarkdownDraft(source);
             }}
             className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] border px-3 text-xs font-semibold ${markdownDraft !== null ? 'border-blue-500 bg-[#0B1530] text-white' : 'border-white/10 text-slate-200 hover:bg-white/5'}`}
@@ -1245,6 +1372,20 @@ export default function DocEditor({ roomId, password, filename, createSource, ch
         </header>
 
         {banner && <div className="border-b border-white/10 bg-slate-900 px-4 py-2.5 text-[13px] text-slate-300 lg:px-6">{banner}</div>}
+        {backup && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-amber-500/30 bg-amber-950/40 px-4 py-2.5 text-[13px] text-amber-100 lg:px-6">
+            <span className="min-w-0 flex-1">
+              You have text that wasn’t saved ({new Date(backup.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}): “{backup.draft.trim().slice(0, 60)}
+              {backup.draft.trim().length > 60 ? '…' : ''}”
+            </span>
+            <button type="button" onClick={restoreBackup} className="h-8 rounded-lg bg-amber-500 px-3 text-xs font-bold text-amber-950 hover:bg-amber-400">
+              Restore
+            </button>
+            <button type="button" onClick={discardBackup} className="h-8 rounded-lg px-3 text-xs font-semibold text-amber-200 hover:bg-white/5">
+              Discard
+            </button>
+          </div>
+        )}
         {othersEditing.length > 0 && (
           <div className="border-b border-white/10 bg-[#0B1530] px-4 py-2 text-[12px] text-blue-100 lg:px-6" aria-live="polite">
             {[...new Set(othersEditing.map(l => l.name))].join(', ')} {othersEditing.length === 1 ? 'is' : 'are'} editing now — their parts are locked until they finish.

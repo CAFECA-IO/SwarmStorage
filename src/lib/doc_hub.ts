@@ -427,10 +427,26 @@ function applyOp(s: ISession, a: IActor, op: TDocOp) {
   emitMeta(s);
 }
 
+// Info: (20261204 - Luphia) 同一個人 (同一身分) 重新連線後 memberId 會變，鎖仍視為自己的
 const lockHeldByOther = (s: ISession, blockId: string, a: IActor) => {
   const lock = s.locks.get(blockId);
-  return !!lock && lock.until > Date.now() && lock.memberId !== a.memberId ? lock : null;
+  return !!lock && lock.until > Date.now() && lock.memberId !== a.memberId && lock.person.id !== a.person.id ? lock : null;
 };
+
+/**
+ * Info: (20261204 - Luphia)
+ * 取回編輯鎖：鎖過期 (分頁在背景時計時器變慢)、伺服器重啟或重新連線後，只要沒有別人正在編輯就直接接手，
+ * 避免使用者正在寫的內容因為「鎖過期」而送不出去
+ */
+function reclaimLock(s: ISession, a: IActor, blockId: string): { ok: true; held: boolean } | { ok: false; by: string } {
+  const lock = s.locks.get(blockId);
+  const held = !!lock && lock.memberId === a.memberId && lock.until > Date.now();
+  const other = lockHeldByOther(s, blockId, a);
+  if (other) return { ok: false, by: other.person.name };
+  s.locks.forEach((l, key) => l.memberId === a.memberId && key !== blockId && s.locks.delete(key));
+  s.locks.set(blockId, { memberId: a.memberId, person: a.person, until: Date.now() + LOCK_MS });
+  return { ok: true, held };
+}
 
 function stateOf(s: ISession, a: IActor) {
   return {
@@ -487,6 +503,8 @@ export interface IDocAction {
   id?: unknown;
   afterId?: unknown;
   text?: unknown;
+  // Info: (20261204 - Luphia) commit：開始編輯時的內容 (鎖已過期時用來確認沒被別人改過)
+  base?: unknown;
   front?: unknown;
   source?: unknown;
   commentId?: unknown;
@@ -532,9 +550,11 @@ export async function docAction(roomId: string, filename: string, token: string 
     }
     case 'renew': {
       const id = str(body.id);
-      const lock = id ? s.locks.get(id) : undefined;
-      if (!lock || lock.memberId !== a.memberId) return fail('conflict', 'Your edit lock expired; reopen this part to edit it');
-      lock.until = Date.now() + LOCK_MS;
+      if (blockIndex(id) < 0) return fail('missing', 'This part was removed');
+      if (!canEditBlock(s, a, id)) return fail('forbidden', 'You can no longer edit this part');
+      const reclaimed = reclaimLock(s, a, id as string);
+      if (!reclaimed.ok) return fail('conflict', `${reclaimed.by} is editing this part`);
+      if (!reclaimed.held) emitPresence(s);
       return { ok: true, data: {} };
     }
     case 'unlock': {
@@ -548,8 +568,16 @@ export async function docAction(roomId: string, filename: string, token: string 
       const text = str(body.text);
       const index = blockIndex(id);
       if (index < 0 || text === null || text.length > MAX_TEXT) return fail('invalid', 'This part was removed or is too long');
-      const lock = s.locks.get(id as string);
-      if (!lock || lock.memberId !== a.memberId) return fail('conflict', 'Your edit lock expired; reopen this part to edit it');
+      if (!canEditBlock(s, a, id)) return fail('forbidden', 'You can no longer edit this part');
+      // Info: (20261204 - Luphia) 鎖已不在自己手上時，只有這段內容沒被別人改過 (與開始編輯時相同) 才接手送出
+      const base = typeof body.base === 'string' ? body.base : null;
+      const reclaimed = reclaimLock(s, a, id as string);
+      if (!reclaimed.ok) return fail('conflict', `${reclaimed.by} is editing this part`);
+      if (!reclaimed.held && (base === null || base !== s.blocks[index].text)) {
+        s.locks.delete(id as string);
+        emitPresence(s);
+        return fail('conflict', 'Someone else changed this part while you were editing');
+      }
       s.locks.delete(id as string);
       const before = s.blocks[index].text;
       const texts = textsOf(text);

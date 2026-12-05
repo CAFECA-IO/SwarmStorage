@@ -39,6 +39,7 @@ export interface IDocState {
 export type TActResult = { ok: true; data: Record<string, unknown> } | { ok: false; code: string; message: string };
 
 const HEARTBEAT_MS = 20 * 1000;
+const RETRY_MS = 3000;
 
 export function applyDocOp(doc: IDocState, op: TDocOp): IDocState | null {
   if (op.type === 'front') return { ...doc, front: op.front };
@@ -63,6 +64,8 @@ export function useDocSession({ roomId, filename, chat, createSource }: { roomId
   const [saveError, setSaveError] = useState<string | null>(null);
   const docRef = useRef<IDocState | null>(null);
   const created = useRef(false);
+  // Info: (20261204 - Luphia) 重新載入失敗時稍後再試 (load 自己排程自己，所以透過 ref)
+  const loadRef = useRef<() => void>(() => undefined);
   const memberId = chat.me?.memberId ?? null;
   const { getToken, subscribe } = chat;
 
@@ -76,7 +79,8 @@ export function useDocSession({ roomId, filename, chat, createSource }: { roomId
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({ file: filename, ...body }),
-          keepalive: body.action === 'leave',
+          // Info: (20261204 - Luphia) 離開或關閉頁面時送出 (leave、關閉前補送編輯中的內容)
+          keepalive: body.action === 'leave' || body.keepalive === true,
         });
         const data = await res.json().catch(() => null);
         if (data?.code === ApiCode.OK) return { ok: true, data: (data.payload as Record<string, unknown>) ?? {} };
@@ -90,7 +94,10 @@ export function useDocSession({ roomId, filename, chat, createSource }: { roomId
 
   const load = useCallback(async () => {
     const token = getToken();
-    if (!token) return;
+    if (!token) {
+      if (docRef.current) setTimeout(() => loadRef.current(), RETRY_MS);
+      return;
+    }
     if (createSource !== null && !created.current) {
       created.current = true;
       const result = await post({ action: 'create', source: createSource });
@@ -110,15 +117,26 @@ export function useDocSession({ roomId, filename, chat, createSource }: { roomId
         setError(null);
       } else if (data?.code === ApiCode.NOT_FOUND) {
         setStatus('missing');
+      } else if (docRef.current) {
+        // Info: (20261204 - Luphia) 已經開著的文件重新載入失敗 (重新連線中等)：保留畫面與編輯中的內容，稍後再試
+        setTimeout(() => loadRef.current(), RETRY_MS);
       } else {
         setStatus('error');
         setError(data?.message || 'The document could not be opened');
       }
     } catch {
+      if (docRef.current) {
+        setTimeout(() => loadRef.current(), RETRY_MS);
+        return;
+      }
       setStatus('error');
       setError('Network error');
     }
   }, [createSource, filename, getToken, post, roomId]);
+
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
 
   // Info: (20261118 - Luphia) 連上房間 (或重新連線換了身分) 後載入
   useEffect(() => {
@@ -130,6 +148,11 @@ export function useDocSession({ roomId, filename, chat, createSource }: { roomId
   useEffect(
     () =>
       subscribe((event: TChatEvent) => {
+        // Info: (20261205 - Luphia) 聊天連線中斷後重連 (文件的修改不補送)：重新載入文件
+        if (event.type === 'caught-up' || event.type === 'resync') {
+          if (docRef.current) load();
+          return;
+        }
         if (event.type !== 'doc' || event.filename !== filename) return;
         const payload = event.payload;
         const current = docRef.current;
