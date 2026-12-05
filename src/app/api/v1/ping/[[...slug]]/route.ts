@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { addLog, IPingLog } from '@/repositories/ping_store';
 import { jsonOk } from '@/lib/response';
+import { buildInfo } from '@/lib/build_info';
 
 async function handler(req: NextRequest, { params }: { params: Promise<{ slug?: string[] }> }) {
   const timestamp = new Date().toISOString();
@@ -50,7 +51,8 @@ async function handler(req: NextRequest, { params }: { params: Promise<{ slug?: 
 
   addLog(log);
 
-  return jsonOk({ message: 'Pong', timestamp });
+  // Info: (20261205 - Luphia) version：目前執行的 git commit 與 build 時間
+  return jsonOk({ message: 'Pong', timestamp, version: buildInfo() });
 }
 
 export const GET = handler;
