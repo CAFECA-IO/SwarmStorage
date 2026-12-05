@@ -7,15 +7,18 @@ import { memberHeaders } from '@/lib/member';
  * Info: (20261105 - Luphia)
  * 房間即時聊天 (客戶端)
  * - join 取得 token → EventSource 接收事件 → POST 發送訊息
- * - 訊息只存在這個分頁的記憶體，重新整理或離開即消失
+ * - Info: (20261205 - Luphia) 訊息保存在房間的聊天紀錄 (房間存在期間)：進房時載入最近 100 則，可往前載入更多
  * - 斷線時自動重連 (伺服器重啟後會重新加入並取得新暱稱)
+ * Info: (20261205 - Luphia) 連線卡住 (網路切換、休眠、代理伺服器) 時瀏覽器不一定會報錯：
+ *   伺服器每 25 秒送心跳，超過 60 秒沒收到任何事件就主動重連；重連時帶上最後的訊息與事件序號，伺服器補送中斷期間的訊息與事件
  * Info: (20261105 - Luphia) 同一條連線也承載房間的即時上傳狀態與檔案新增事件
  */
 
 export type TChatStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'unauthorized' | 'expired';
 
 export type TChatEntry =
-  | { kind: 'message'; id: string; message: IChatMessage }
+  // Info: (20261205 - Luphia) earlier：進房前的聊天紀錄 (不算未讀)
+  | { kind: 'message'; id: string; message: IChatMessage; earlier?: boolean }
   | { kind: 'system'; id: string; text: string; at: number };
 
 export interface IRoomChat {
@@ -29,6 +32,16 @@ export interface IRoomChat {
   uploads: IUploadStatus[];
   reportUpload: (report: IUploadReportInput) => Promise<boolean>;
   getToken: () => string | null;
+  // Info: (20261205 - Luphia) 自己在這個房間的固定代號 (認出自己以前送的訊息)
+  myAuthorId: string | null;
+  // Info: (20261205 - Luphia) 還有更早的訊息；往前載入
+  hasEarlier: boolean;
+  loadingEarlier: boolean;
+  loadEarlier: () => Promise<void>;
+  // Info: (20261205 - Luphia) 付費房沒買：看不到也不能送聊天訊息
+  chatLocked: boolean;
+  // Info: (20261205 - Luphia) 權限改變 (付款解鎖等) 後重新連線，取得聊天紀錄
+  refresh: () => void;
   // Info: (20261118 - Luphia) 訂閱原始事件 (文件共筆等)；回傳取消訂閱
   subscribe: (listener: (event: TChatEvent) => void) => () => void;
   // Info: (20261106 - Luphia) 通話人數 (由伺服器推送；尚未收到時為 null)
@@ -64,14 +77,40 @@ interface IUseRoomChatOptions {
   onUploadComplete?: (upload: IUploadStatus) => void;
 }
 
-// Info: (20261105 - Luphia) 畫面上最多保留的訊息數 (僅限本機記憶體)
-const MAX_ENTRIES = 300;
+// Info: (20261105 - Luphia) 畫面上最多保留的訊息數 (超過時丟掉最舊的，可再往前載入)
+const MAX_ENTRIES = 2000;
+// Info: (20261205 - Luphia) 心跳 25 秒一次；60 秒沒有任何事件視為連線卡住
+const STALE_MS = 60 * 1000;
+const WATCHDOG_MS = 10 * 1000;
+// Info: (20261205 - Luphia) 回到前景或網路恢復時，超過這段時間沒有事件就立即重連
+const RESUME_CHECK_MS = 35 * 1000;
+
+const entryTime = (e: TChatEntry) => (e.kind === 'message' ? e.message.sentAt : e.at);
+
+// Info: (20261205 - Luphia) 合併訊息 (以 id 去重)，依時間排序；超過上限時丟掉最舊的
+function mergeEntries(prev: TChatEntry[], incoming: TChatEntry[]): { entries: TChatEntry[]; trimmed: boolean } {
+  const seen = new Set(prev.map(e => e.id));
+  const added = incoming.filter(e => !seen.has(e.id));
+  if (added.length === 0) return { entries: prev, trimmed: false };
+  const all = [...prev, ...added].sort((a, b) => entryTime(a) - entryTime(b));
+  return { entries: all.slice(-MAX_ENTRIES), trimmed: all.length > MAX_ENTRIES };
+}
+const asEntry = (message: IChatMessage, earlier = false): TChatEntry => ({ kind: 'message', id: message.id, message, earlier });
 
 export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, onRoomSettings, onUploadComplete }: IUseRoomChatOptions): IRoomChat {
   const [status, setStatus] = useState<TChatStatus>('idle');
   const [me, setMe] = useState<IChatMember | null>(null);
   const [online, setOnline] = useState(0);
   const [entries, setEntries] = useState<TChatEntry[]>([]);
+  const [myAuthorId, setMyAuthorId] = useState<string | null>(null);
+  const [hasEarlier, setHasEarlier] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [chatLocked, setChatLocked] = useState(false);
+  const reopenRef = useRef<() => void>(() => undefined);
+  const entriesRef = useRef<TChatEntry[]>([]);
+  useEffect(() => {
+    entriesRef.current = entries;
+  }, [entries]);
   const [sendError, setSendError] = useState('');
   const [uploads, setUploads] = useState<Record<string, IUploadStatus>>({});
   const [callParticipants, setCallParticipants] = useState<number | null>(null);
@@ -103,13 +142,28 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
     let attempts = 0;
     let joinedOnce = false;
     let myId = '';
+    // Info: (20261205 - Luphia) 最後收到的事件序號與時間 (偵測卡住的連線、重連時補送)
+    let lastSeq: string | null = null;
+    let lastAlive = Date.now();
+    const timers: { watchdog?: ReturnType<typeof setInterval> } = {};
     const knownUploads = new Map<string, IUploadStatus>();
 
-    const push = (entry: TChatEntry) => setEntries(prev => [...prev, entry].slice(-MAX_ENTRIES));
+    const push = (entry: TChatEntry) =>
+      setEntries(prev => {
+        const merged = mergeEntries(prev, [entry]);
+        if (merged.trimmed) setHasEarlier(true);
+        return merged.entries;
+      });
+    // Info: (20261205 - Luphia) 已經有的最後一則訊息序號 (重連時只取之後的訊息)
+    let lastMessage: number | null = null;
+    const noteMessage = (m: IChatMessage) => {
+      if (lastMessage === null || m.seq > lastMessage) lastMessage = m.seq;
+    };
     const system = (text: string) => push({ kind: 'system', id: `sys-${Date.now()}-${Math.random()}`, text, at: Date.now() });
 
     const stop = (finalStatus: TChatStatus) => {
       cancelled = true;
+      if (timers.watchdog) clearInterval(timers.watchdog);
       source?.close();
       tokenRef.current = null;
       setStatus(finalStatus);
@@ -125,6 +179,26 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
       });
       if (event.type === 'ready') {
         attempts = 0;
+        // Info: (20261205 - Luphia) 換了新身分 (伺服器重啟後重新加入)：中斷期間的檔案事件補不回來，讓房間畫面重新讀取檔案清單
+        if (joinedOnce && myId && event.me.memberId !== myId) {
+          listenersRef.current.forEach(listener => listener({ type: 'resync' }));
+        }
+        setMyAuthorId(event.authorId);
+        setChatLocked(event.chatLocked);
+        if (event.chatLocked) {
+          lastMessage = null;
+          setEntries(prev => prev.filter(e => e.kind === 'system'));
+          setHasEarlier(false);
+        }
+        // Info: (20261205 - Luphia) 聊天紀錄：第一次進房或中間漏太多時以伺服器的為準，否則補上漏掉的
+        const history = event.history.map(m => asEntry(m, !event.resumed));
+        event.history.forEach(noteMessage);
+        if (!event.resumed || event.hasMore) {
+          setEntries(prev => mergeEntries(prev.filter(e => e.kind === 'system'), history).entries);
+          setHasEarlier(event.hasMore);
+        } else if (history.length) {
+          setEntries(prev => mergeEntries(prev, history).entries);
+        }
         myId = event.me.memberId;
         setMe(event.me);
         setOnline(event.online);
@@ -189,7 +263,8 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
       } else if (event.type === 'call') {
         setCallParticipants(event.participants);
       } else if (event.type === 'message') {
-        push({ kind: 'message', id: event.message.id, message: event.message });
+        noteMessage(event.message);
+        push(asEntry(event.message));
       } else if (event.type === 'presence') {
         setOnline(event.online);
         if (event.member.memberId !== myId) {
@@ -227,36 +302,73 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
 
         const token: string = data.payload.token;
         tokenRef.current = token;
-        const es = new EventSource(`/api/v1/room/${roomId}/chat/stream?token=${encodeURIComponent(token)}`);
-        source = es;
-        es.onmessage = e => {
-          try {
-            handleEvent(JSON.parse(e.data) as TChatEvent);
-          } catch {
-            // Info: (20261105 - Luphia) 忽略無法解析的事件
-          }
-        };
-        es.onerror = () => {
-          if (cancelled) return;
-          if (es.readyState === EventSource.CLOSED) {
-            // Info: (20261105 - Luphia) token 失效 (例如伺服器重啟)：重新加入
-            es.close();
-            tokenRef.current = null;
-            retry();
-          } else {
-            setStatus('reconnecting');
-          }
-        };
+        // Info: (20261205 - Luphia) 新的 token：序號從新的連線開始
+        lastSeq = null;
+        openStream(token);
       } catch {
         retry();
       }
     }
+
+    function openStream(token: string) {
+      source?.close();
+      lastAlive = Date.now();
+      const since = `${lastSeq !== null ? `&last=${encodeURIComponent(lastSeq)}` : ''}${lastMessage !== null ? `&msg=${lastMessage}` : ''}`;
+      const es = new EventSource(`/api/v1/room/${roomId}/chat/stream?token=${encodeURIComponent(token)}${since}`);
+      source = es;
+      es.onopen = () => {
+        lastAlive = Date.now();
+      };
+      es.addEventListener('ping', () => {
+        lastAlive = Date.now();
+      });
+      es.onmessage = e => {
+        lastAlive = Date.now();
+        if (e.lastEventId) lastSeq = e.lastEventId;
+        try {
+          handleEvent(JSON.parse(e.data) as TChatEvent);
+        } catch {
+          // Info: (20261105 - Luphia) 忽略無法解析的事件
+        }
+      };
+      es.onerror = () => {
+        if (cancelled || source !== es) return;
+        if (es.readyState === EventSource.CLOSED) {
+          // Info: (20261105 - Luphia) token 失效 (例如伺服器重啟)：重新加入
+          es.close();
+          tokenRef.current = null;
+          retry();
+        } else {
+          setStatus('reconnecting');
+        }
+      };
+    }
+
+    // Info: (20261205 - Luphia) 連線看似正常但太久沒收到任何事件：關掉重連 (同一個 token，伺服器補送漏掉的事件)
+    const reconnectIfStale = (limit: number) => {
+      if (cancelled || !source || !tokenRef.current) return;
+      if (Date.now() - lastAlive < limit) return;
+      setStatus('reconnecting');
+      openStream(tokenRef.current);
+    };
+    timers.watchdog = setInterval(() => reconnectIfStale(STALE_MS), WATCHDOG_MS);
+    reopenRef.current = () => {
+      if (!cancelled && tokenRef.current) openStream(tokenRef.current);
+    };
+    const onResume = () => {
+      if (document.visibilityState === 'visible') reconnectIfStale(RESUME_CHECK_MS);
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('online', onResume);
 
     connect();
 
     return () => {
       cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
+      if (timers.watchdog) clearInterval(timers.watchdog);
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('online', onResume);
       source?.close();
       tokenRef.current = null;
     };
@@ -306,7 +418,32 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
     [roomId]
   );
 
+  // Info: (20261205 - Luphia) 往前載入更早的訊息 (每次 100 則)
+  const loadEarlier = useCallback(async () => {
+    const token = tokenRef.current;
+    const oldest = entriesRef.current.find(e => e.kind === 'message');
+    if (!token || !roomId || !oldest || oldest.kind !== 'message') return;
+    setLoadingEarlier(true);
+    try {
+      const res = await fetch(`/api/v1/room/${roomId}/chat?before=${oldest.message.seq}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+      const data = await res.json();
+      if (data.code === ApiCode.OK) {
+        const page = data.payload as { messages: IChatMessage[]; hasMore: boolean };
+        setEntries(prev => {
+          const seen = new Set(prev.map(e => e.id));
+          return [...page.messages.filter(m => !seen.has(m.id)).map(m => asEntry(m, true)), ...prev];
+        });
+        setHasEarlier(page.hasMore);
+      }
+    } catch {
+      // Info: (20261205 - Luphia) 稍後再試
+    } finally {
+      setLoadingEarlier(false);
+    }
+  }, [roomId]);
+
   const getToken = useCallback(() => tokenRef.current, []);
+  const refresh = useCallback(() => reopenRef.current(), []);
   const subscribe = useCallback((listener: (event: TChatEvent) => void) => {
     listenersRef.current.add(listener);
     return () => {
@@ -321,6 +458,12 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
     getToken,
     subscribe,
     callParticipants,
+    myAuthorId,
+    hasEarlier,
+    loadingEarlier,
+    loadEarlier,
+    chatLocked,
+    refresh,
     me,
     online,
     entries,

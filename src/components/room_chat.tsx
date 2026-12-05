@@ -89,7 +89,7 @@ interface IRoomChatProps {
  * 房間聊天面板：訊息列表、成員進出提示、輸入框 (Enter 送出，Shift+Enter 換行)
  */
 export default function RoomChat({ chat, listClassName = 'flex-1 min-h-0', showHeader = true }: IRoomChatProps) {
-  const { status, me, online, entries, sendError, send } = chat;
+  const { status, me, online, entries, sendError, send, myAuthorId, hasEarlier, loadingEarlier, loadEarlier, chatLocked } = chat;
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
@@ -112,7 +112,8 @@ export default function RoomChat({ chat, listClassName = 'flex-1 min-h-0', showH
     return () => observer.disconnect();
   }, []);
 
-  const connected = status === 'connected';
+  // Info: (20261205 - Luphia) 付費房沒買：不能送訊息
+  const connected = status === 'connected' && !chatLocked;
   const trimmed = draft.trim();
   const tooLong = draft.length > MAX_LENGTH;
 
@@ -145,8 +146,8 @@ export default function RoomChat({ chat, listClassName = 'flex-1 min-h-0', showH
         <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
           <h2 className="text-sm font-semibold text-slate-100">Room chat</h2>
           <span className="flex items-center gap-1.5 text-xs text-slate-400">
-            <span className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-slate-500'}`} aria-hidden="true" />
-            {connected ? `${online} online` : STATUS_TEXT[status]}
+            <span className={`h-2 w-2 rounded-full ${status === 'connected' ? 'bg-emerald-400' : 'bg-slate-500'}`} aria-hidden="true" />
+            {status === 'connected' ? `${online} online` : STATUS_TEXT[status]}
           </span>
         </div>
       )}
@@ -162,14 +163,42 @@ export default function RoomChat({ chat, listClassName = 'flex-1 min-h-0', showH
         aria-live="polite"
         aria-label="Chat messages"
       >
-        {entries.length === 0 ? (
-          <p className="mt-6 text-center text-xs leading-5 text-slate-400">
-            Messages aren&apos;t saved.
+        {chatLocked ? (
+          <p className="mt-6 text-center text-xs leading-5 text-violet-200">
+            This is a paid room.
             <br />
-            Only people in this room right now can see them.
+            Unlock it to read the chat and join the conversation.
+          </p>
+        ) : entries.length === 0 ? (
+          <p className="mt-6 text-center text-xs leading-5 text-slate-400">
+            Messages are kept while this room is open.
+            <br />
+            Everyone who can open the room can read them.
           </p>
         ) : (
           <ul className="flex flex-col gap-2.5">
+            {hasEarlier && (
+              <li className="text-center">
+                <button
+                  type="button"
+                  disabled={loadingEarlier}
+                  onClick={() => {
+                    // Info: (20261205 - Luphia) 往前載入時保持目前的閱讀位置
+                    const list = listRef.current;
+                    const fromBottom = list ? list.scrollHeight - list.scrollTop : 0;
+                    stickToBottom.current = false;
+                    loadEarlier().then(() =>
+                      requestAnimationFrame(() => {
+                        if (list) list.scrollTop = list.scrollHeight - fromBottom;
+                      })
+                    );
+                  }}
+                  className="rounded-full border border-white/10 px-3 py-1 text-[11px] font-semibold text-slate-300 hover:bg-white/5 disabled:opacity-50"
+                >
+                  {loadingEarlier ? 'Loading…' : 'Load earlier messages'}
+                </button>
+              </li>
+            )}
             {entries.map(entry => {
               if (entry.kind === 'system') {
                 return (
@@ -179,7 +208,7 @@ export default function RoomChat({ chat, listClassName = 'flex-1 min-h-0', showH
                 );
               }
               const { message } = entry;
-              const mine = message.memberId === me?.memberId;
+              const mine = message.memberId === me?.memberId || (!!myAuthorId && message.authorId === myAuthorId);
               return (
                 <li key={entry.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
                   <span className="mb-0.5 px-1 text-[11px] text-slate-400">
@@ -194,7 +223,7 @@ export default function RoomChat({ chat, listClassName = 'flex-1 min-h-0', showH
       </div>
 
       <form onSubmit={handleSubmit} className="border-t border-white/10 p-3">
-        {!connected && status !== 'connecting' && (
+        {status !== 'connected' && status !== 'connecting' && (
           <p className="mb-2 text-[11px] text-amber-300">{STATUS_TEXT[status]}</p>
         )}
         <div className="flex items-end gap-2">
@@ -208,7 +237,7 @@ export default function RoomChat({ chat, listClassName = 'flex-1 min-h-0', showH
             onChange={e => setDraft(e.target.value)}
             onKeyDown={handleKeyDown}
             rows={Math.min(4, Math.max(1, draft.split('\n').length))}
-            placeholder={connected ? (me ? `Message as ${me.nickname}` : 'Message') : 'Chat unavailable'}
+            placeholder={chatLocked ? 'Unlock the room to chat' : connected ? (me ? `Message as ${me.nickname}` : 'Message') : 'Chat unavailable'}
             disabled={!connected}
             className="min-h-11 flex-1 resize-none rounded-xl border border-white/10 bg-slate-900 px-3 py-2.5 text-[13px] text-slate-100 pointer-coarse:text-base outline-none placeholder:text-slate-500 focus:ring-2 focus:ring-blue-500/40 disabled:opacity-60"
           />

@@ -16,6 +16,7 @@ import {
 } from '@/lib/room_access';
 import { endCall } from '@/lib/call_service';
 import { announceFile, announceFileRemoved, closeRoom, onlineCount, uploadingCount } from '@/lib/chat_hub';
+import { forgetRoomMessages } from '@/lib/chat_store';
 import { notifyDocChangedElsewhere } from '@/lib/doc_invalidate';
 import { IPFS_API_URL } from '@/lib/server_env';
 import { GB, type IRoomPayInfo } from '@/lib/pay_plans';
@@ -765,6 +766,7 @@ export async function cleanupRooms() {
         closeRoom(roomId);
         endCall(roomId);
         await fs.rm(roomPath, { recursive: true, force: true });
+        forgetRoomMessages(roomId);
         continue;
       }
       // Info: (20261106 - Luphia) 伺服器重啟後遺留的待刪除檔案
@@ -783,6 +785,7 @@ export async function cleanupRooms() {
       if (files.length === 0 && onlineCount(roomId) === 0 && now - created > EMPTY_ROOM_TTL_MS) {
         endCall(roomId);
         await fs.rm(roomPath, { recursive: true, force: true });
+        forgetRoomMessages(roomId);
       }
     } catch (err) {
       console.warn(`[Room] Cleanup failed for ${roomId}:`, err instanceof Error ? err.message : err);

@@ -318,7 +318,8 @@ export default function RoomWorkspace({ roomId, initialPassword, initialFile, in
   useEffect(
     () =>
       chat.subscribe(event => {
-        if (event.type === 'pay') fetchFilesRef.current(chatPasswordRef.current || undefined);
+        // Info: (20261205 - Luphia) 重新連線後可能漏掉事件 (resync)：同樣重新讀取檔案清單與設定
+        if (event.type === 'pay' || event.type === 'resync') fetchFilesRef.current(chatPasswordRef.current || undefined);
         // Info: (20261122 - Luphia) 付費設定或期限改變：房主的鈴鐺與收入重新讀取 (新銷售另有推送)
         if (event.type === 'pay' && event.change !== 'sale') refreshOwnerNotices();
       }),
@@ -424,7 +425,10 @@ export default function RoomWorkspace({ roomId, initialPassword, initialFile, in
       Notification.requestPermission().catch(() => undefined);
     }
   };
-  const othersMessageCount = chat.entries.filter(e => e.kind === 'message' && e.message.memberId !== chat.me?.memberId).length;
+  // Info: (20261205 - Luphia) 未讀：進房後別人送來的訊息 (不含聊天紀錄與自己的訊息)
+  const othersMessageCount = chat.entries.filter(
+    e => e.kind === 'message' && !e.earlier && e.message.memberId !== chat.me?.memberId && !(chat.myAuthorId && e.message.authorId === chat.myAuthorId)
+  ).length;
   const othersCountRef = useRef(0);
   const activeNameRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1127,6 +1131,14 @@ export default function RoomWorkspace({ roomId, initialPassword, initialFile, in
     return result;
   }, [files, loads]);
   const lockedOut = settings?.pay?.access === 'locked' && !isOwner && !!settings.pay.paid;
+  // Info: (20261205 - Luphia) 付費房權限改變 (付款解鎖、房主開啟收費)：聊天重新連線，取得 (或收起) 聊天紀錄
+  const chatAccessRef = useRef<boolean | null>(null);
+  const chatRefresh = chat.refresh;
+  useEffect(() => {
+    if (!settings) return;
+    if (chatAccessRef.current !== null && chatAccessRef.current !== lockedOut) chatRefresh();
+    chatAccessRef.current = lockedOut;
+  }, [chatRefresh, lockedOut, settings]);
   if (lockedOut && !unlockOffered) {
     setUnlockOffered(true);
     setUnlockOpen(true);

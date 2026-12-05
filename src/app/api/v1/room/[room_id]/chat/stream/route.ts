@@ -4,11 +4,14 @@ import { jsonFail } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
 import { ROOM_BASE_DIR, isValidRoomId, readRoomConfig } from '@/lib/room_access';
 import { closeRoom, resolveChatToken, subscribe, type TChatEvent } from '@/lib/chat_hub';
+import { loadRoomMessages } from '@/lib/chat_store';
 import { promises as fs } from 'fs';
 
 export const dynamic = 'force-dynamic';
 
 const HEARTBEAT_MS = 25000;
+// Info: (20261205 - Luphia) 客戶端太久沒讀取 (連線卡住) 時，堆積的事件超過這個數量就關閉連線，讓客戶端重連
+const MAX_QUEUED = 500;
 
 /**
  * Info: (20261105 - Luphia)
@@ -41,6 +44,11 @@ export async function GET(
     return jsonFail(ApiCode.UNAUTHORIZED, 'Invalid or expired chat token');
   }
 
+  // Info: (20261205 - Luphia) 進房時送出聊天紀錄：先載入；msg = 客戶端已有的最後一則訊息序號
+  await loadRoomMessages(roomId);
+  const msgRaw = request.nextUrl.searchParams.get('msg');
+  const lastMessage = msgRaw !== null && /^\d+$/.test(msgRaw) ? Number(msgRaw) : null;
+
   const encoder = new TextEncoder();
   let stop = () => {};
 
@@ -52,13 +60,18 @@ export async function GET(
 
       const write = (chunk: string) => {
         if (closed) return;
+        if (controller.desiredSize !== null && controller.desiredSize < -MAX_QUEUED) {
+          stop();
+          return;
+        }
         try {
           controller.enqueue(encoder.encode(chunk));
         } catch {
           stop();
         }
       };
-      const sendEvent = (event: TChatEvent) => write(`data: ${JSON.stringify(event)}\n\n`);
+      // Info: (20261205 - Luphia) id：房間事件序號，瀏覽器重連時以 Last-Event-ID 帶回，伺服器補送漏掉的事件
+      const sendEvent = (event: TChatEvent, seq?: number) => write(`${seq !== undefined ? `id: ${seq}\n` : ''}data: ${JSON.stringify(event)}\n\n`);
 
       stop = () => {
         if (closed) return;
@@ -75,7 +88,9 @@ export async function GET(
       // Info: (20261105 - Luphia) 告訴瀏覽器斷線 3 秒後重連
       write('retry: 3000\n\n');
 
-      const subscription = subscribe(roomId, token, sendEvent, () => stop());
+      const lastRaw = request.headers.get('last-event-id') ?? request.nextUrl.searchParams.get('last');
+      const lastSeq = lastRaw !== null && /^\d+$/.test(lastRaw) ? Number(lastRaw) : null;
+      const subscription = subscribe(roomId, token, sendEvent, () => stop(), lastSeq, lastMessage);
       if ('error' in subscription) {
         sendEvent({ type: 'error', message: subscription.error });
         stop();
@@ -84,7 +99,8 @@ export async function GET(
       unsubscribe = subscription.unsubscribe;
 
       timers.heartbeat = setInterval(async () => {
-        write(': ping\n\n');
+        // Info: (20261205 - Luphia) 心跳用具名事件，客戶端才看得到 (註解行瀏覽器會略過)，用來偵測卡住的連線
+        write('event: ping\ndata: {}\n\n');
         if (resolveChatToken(roomId, token)) return;
         // Info: (20261105 - Luphia) token 已過期：房間也過期則通知所有人；否則關閉此連線，讓客戶端重新加入
         if (await isRoomAlive(roomId)) stop();

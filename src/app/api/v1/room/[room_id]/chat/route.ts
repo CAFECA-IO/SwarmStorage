@@ -2,14 +2,15 @@ import { NextRequest } from 'next/server';
 import { jsonOk, jsonFail } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
 import { isValidRoomId } from '@/lib/room_access';
-import { CHAT_MAX_LENGTH, publish } from '@/lib/chat_hub';
+import { CHAT_MAX_LENGTH, chatReadable, publish, resolveChatToken } from '@/lib/chat_hub';
+import { messagesBefore } from '@/lib/chat_store';
 
 export const dynamic = 'force-dynamic';
 
 /**
  * Info: (20261105 - Luphia) 處理 POST /api/v1/room/[room_id]/chat
  * Authorization: Bearer <chat token>，body: { text }
- * 訊息只轉發給在線成員，不儲存、不記錄內容
+ * 訊息存進房間的聊天紀錄 (房間存在期間保留) 並轉發給在線成員；伺服器 log 不記錄內容
  */
 export async function POST(
   request: NextRequest,
@@ -29,17 +30,37 @@ export async function POST(
       return jsonFail(ApiCode.VALIDATION_ERROR, 'Invalid JSON body');
     }
 
-    const result = publish(roomId, token, text);
+    const result = await publish(roomId, token, text);
     if (!result.ok) {
       if (result.reason === 'token') return jsonFail(ApiCode.UNAUTHORIZED, 'Invalid or expired chat token');
+      if (result.reason === 'locked') return jsonFail(ApiCode.FORBIDDEN, 'Unlock this room to join the chat');
       if (result.reason === 'rate') return jsonFail(ApiCode.RATE_LIMIT, 'Too many messages, slow down');
       return jsonFail(ApiCode.VALIDATION_ERROR, `Message must be 1-${CHAT_MAX_LENGTH} characters`);
     }
 
-    return jsonOk({ id: result.message.id, sentAt: result.message.sentAt });
+    return jsonOk({ id: result.message.id, sentAt: result.message.sentAt, seq: result.message.seq });
   } catch (error) {
     // Info: (20261105 - Luphia) 只記錄錯誤類型，不記錄訊息內容
     console.error('[Chat] Send failed:', error instanceof Error ? error.name : 'unknown');
     return jsonFail(ApiCode.SERVER_ERROR, 'Internal Server Error');
   }
+}
+
+const PAGE_SIZE = 100;
+
+/**
+ * Info: (20261205 - Luphia) 處理 GET /api/v1/room/[room_id]/chat?before=<seq>
+ * Authorization: Bearer <chat token>；讀取更早的聊天紀錄 (每次最多 100 則)
+ */
+export async function GET(request: NextRequest, { params }: { params: Promise<{ room_id: string }> }) {
+  const { room_id: roomId } = await params;
+  if (!isValidRoomId(roomId)) return jsonFail(ApiCode.VALIDATION_ERROR, 'Invalid room number');
+  const auth = request.headers.get('authorization') || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : null;
+  if (!resolveChatToken(roomId, token)) return jsonFail(ApiCode.UNAUTHORIZED, 'Invalid or expired chat token');
+  if (!chatReadable(roomId, token)) return jsonFail(ApiCode.FORBIDDEN, 'Unlock this room to read the chat');
+  const before = Number(request.nextUrl.searchParams.get('before'));
+  if (!Number.isInteger(before) || before < 1) return jsonFail(ApiCode.VALIDATION_ERROR, 'Invalid before');
+  const page = await messagesBefore(roomId, before, PAGE_SIZE);
+  return jsonOk(page, 'OK', { headers: { 'Cache-Control': 'no-store' } });
 }
