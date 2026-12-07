@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="620" viewBox="0 0 1000 620" role="img" aria-labelledby="title desc">
+<title id="title">Room chat</title>
+<desc id="desc">Messages are saved in the room folder for the life of the room (newest 10,000), pushed live over Server-Sent Events, replayed after reconnects, and in paid rooms only shown to the owner and buyers.</desc>
+<style>
+  text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+  .bg{fill:#ffffff}
+  .panel{fill:#f6f8fa;stroke:#d0d7de}
+  .box{fill:#ffffff;stroke:#afb8c1}
+  .t{fill:#1f2328}
+  .m{fill:#656d76}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .h1{font-size:20px;font-weight:700}
+  .h2{font-size:14px;font-weight:700}
+  .b{font-size:12.5px}
+  .s{font-size:11px}
+  .blue{fill:#ddf4ff;stroke:#0969da}
+  .blue-t{fill:#0550ae}
+  .amber{fill:#fff8c5;stroke:#bf8700}
+  .amber-t{fill:#7d4e00}
+  .purple{fill:#fbefff;stroke:#8250df}
+  .purple-t{fill:#6639ba}
+  .green{fill:#dafbe1;stroke:#1a7f37}
+  .green-t{fill:#116329}
+  .red{fill:#ffebe9;stroke:#cf222e}
+  .red-t{fill:#a40e26}
+  .line{stroke:#57606a;fill:none}
+  .dash{stroke-dasharray:5 4}
+  .head{fill:#57606a}
+  .step{fill:#0969da}
+  .step-t{fill:#ffffff;font-weight:700}
+  @media (prefers-color-scheme: dark){
+    .bg{fill:#0d1117}
+    .panel{fill:#161b22;stroke:#30363d}
+    .box{fill:#0d1117;stroke:#484f58}
+    .t{fill:#e6edf3}
+    .m{fill:#8d96a0}
+    .blue{fill:#0c2d6b;stroke:#4493f8}
+    .blue-t{fill:#a5d6ff}
+    .amber{fill:#3b2300;stroke:#d29922}
+    .amber-t{fill:#f8e3a1}
+    .purple{fill:#271052;stroke:#a371f7}
+    .purple-t{fill:#e2c5ff}
+    .green{fill:#04260f;stroke:#3fb950}
+    .green-t{fill:#7ee787}
+    .red{fill:#3c0a0f;stroke:#f85149}
+    .red-t{fill:#ffa198}
+    .line{stroke:#8d96a0}
+    .head{fill:#8d96a0}
+    .step{fill:#1f6feb}
+  }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" class="head"/>
+  </marker>
+</defs>
+<rect class="bg" width="1000" height="620" rx="12"/>
+<text x="32" y="44" class="t h1" text-anchor="start">Room chat</text>
+<text x="32" y="66" class="m b" text-anchor="start">Kept for as long as the room exists · live over Server-Sent Events · nothing lost when a connection drops</text>
+<rect x="32" y="84" width="220" height="170" rx="10" class="panel" />
+<text x="48" y="108" class="t h2" text-anchor="start">Sender</text>
+<rect x="48" y="120" width="188" height="40" rx="8" class="box" />
+<text x="60" y="144" class="t b" text-anchor="start">Hi, the slides are up!</text>
+<text x="48" y="182" class="m s mono" text-anchor="start">POST /api/v1/room/:id/chat</text>
+<text x="48" y="198" class="m s mono" text-anchor="start">Bearer &lt;chat token&gt;</text>
+<text x="48" y="220" class="m s" text-anchor="start">Max 1,000 characters,</text>
+<text x="48" y="236" class="m s" text-anchor="start">5 messages per 5 s</text>
+<rect x="300" y="84" width="380" height="170" rx="10" class="panel" />
+<text x="316" y="108" class="t h2" text-anchor="start">DropHere server · chat hub</text>
+<circle cx="326" cy="134" r="10" class="step"/>
+<text x="326" y="138" class="step-t s" text-anchor="middle">1</text>
+<text x="344" y="138" class="t b" text-anchor="start">Check token, length, rate; paid-room access</text>
+<circle cx="326" cy="166" r="10" class="step"/>
+<text x="326" y="170" class="step-t s" text-anchor="middle">2</text>
+<text x="344" y="170" class="t b" text-anchor="start">Append to the room’s chat history (seq N)</text>
+<circle cx="326" cy="198" r="10" class="step"/>
+<text x="326" y="202" class="step-t s" text-anchor="middle">3</text>
+<text x="344" y="202" class="t b" text-anchor="start">Push to every connection:</text>
+<text x="344" y="220" class="blue-t s mono" text-anchor="start">id: N  data: { type: &quot;message&quot;, … }</text>
+<text x="344" y="240" class="m s" text-anchor="start">Server logs never contain message text</text>
+<path d="M252,150 L298,150" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="728" y="84" width="240" height="170" rx="10" class="panel" />
+<text x="744" y="108" class="t h2" text-anchor="start">Room folder</text>
+<rect x="744" y="120" width="208" height="76" rx="8" class="amber" />
+<text x="756" y="140" class="amber-t h2 mono" text-anchor="start">.chat/messages.jsonl</text>
+<text x="756" y="158" class="amber-t s" text-anchor="start">One line per message (seq, author,</text>
+<text x="756" y="173" class="amber-t s" text-anchor="start">time, text) · newest 10,000 kept</text>
+<text x="744" y="216" class="m s" text-anchor="start">Deleted together with the room</text>
+<text x="744" y="232" class="m s" text-anchor="start">(expiry or empty-room cleanup)</text>
+<path d="M680,166 L742,160" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="32" y="280" width="936" height="200" rx="10" class="panel" />
+<text x="48" y="304" class="t h2" text-anchor="start">Receivers · EventSource /chat/stream</text>
+<rect x="48" y="318" width="216" height="146" rx="8" class="green" />
+<text x="60" y="338" class="green-t h2" text-anchor="start">In the room</text>
+<text x="60" y="356" class="green-t s" text-anchor="start">Receive messages live</text>
+<text x="60" y="371" class="green-t s" text-anchor="start"></text>
+<text x="60" y="386" class="green-t s" text-anchor="start">Heartbeat ping every 25 s;</text>
+<text x="60" y="401" class="green-t s" text-anchor="start">no event for 60 s (or the</text>
+<text x="60" y="416" class="green-t s" text-anchor="start">tab wakes up) → reconnect</text>
+<rect x="280" y="318" width="216" height="146" rx="8" class="blue" />
+<text x="292" y="338" class="blue-t h2" text-anchor="start">Joining</text>
+<text x="292" y="356" class="blue-t s" text-anchor="start">Latest 100 messages,</text>
+<text x="292" y="371" class="blue-t s" text-anchor="start">“Load earlier messages”</text>
+<text x="292" y="386" class="blue-t s" text-anchor="start">pages back 100 at a time</text>
+<text x="292" y="401" class="blue-t s" text-anchor="start"></text>
+<text x="292" y="416" class="blue-t s" text-anchor="start">Your own messages stay</text>
+<text x="292" y="431" class="blue-t s" text-anchor="start">“You” after a reload</text>
+<rect x="512" y="318" width="216" height="146" rx="8" class="purple" />
+<text x="524" y="338" class="purple-t h2" text-anchor="start">Reconnecting</text>
+<text x="524" y="356" class="purple-t s" text-anchor="start">Sends the last message seq</text>
+<text x="524" y="371" class="purple-t s" text-anchor="start">→ only the missed messages</text>
+<text x="524" y="386" class="purple-t s" text-anchor="start">(no duplicates)</text>
+<text x="524" y="401" class="purple-t s" text-anchor="start"></text>
+<text x="524" y="416" class="purple-t s" text-anchor="start">Other room events replayed</text>
+<text x="524" y="431" class="purple-t s" text-anchor="start">from a 2-minute buffer</text>
+<rect x="744" y="318" width="208" height="146" rx="8" class="red" />
+<text x="756" y="338" class="red-t h2" text-anchor="start">Paid room, not bought</text>
+<text x="756" y="356" class="red-t s" text-anchor="start">No history, no live</text>
+<text x="756" y="371" class="red-t s" text-anchor="start">messages, cannot send</text>
+<text x="756" y="386" class="red-t s" text-anchor="start"></text>
+<text x="756" y="401" class="red-t s" text-anchor="start">After paying the chat</text>
+<text x="756" y="416" class="red-t s" text-anchor="start">reconnects and loads</text>
+<text x="756" y="431" class="red-t s" text-anchor="start">the history</text>
+<path d="M490,254 L490,278" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="32" y="500" width="936" height="100" rx="10" class="panel" />
+<text x="48" y="524" class="t h2" text-anchor="start">A dropped connection, step by step</text>
+<rect x="48" y="538" width="160" height="48" rx="8" class="green" />
+<text x="128" y="558" class="green-t b" text-anchor="middle">connected</text>
+<text x="128" y="576" class="green-t s" text-anchor="middle">messages 41, 42</text>
+<path d="M210,562 L230,562" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="232" y="538" width="160" height="48" rx="8" class="red" />
+<text x="312" y="558" class="red-t b" text-anchor="middle">network drops</text>
+<text x="312" y="576" class="red-t s" text-anchor="middle">browser still says OK</text>
+<path d="M394,562 L414,562" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="416" y="538" width="160" height="48" rx="8" class="amber" />
+<text x="496" y="558" class="amber-t b" text-anchor="middle">60 s of silence</text>
+<text x="496" y="576" class="amber-t s" text-anchor="middle">client reconnects</text>
+<path d="M578,562 L598,562" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="600" y="538" width="160" height="48" rx="8" class="blue" />
+<text x="680" y="558" class="blue-t b" text-anchor="middle">resume msg=42</text>
+<text x="680" y="576" class="blue-t s" text-anchor="middle">server sends 43, 44</text>
+<path d="M762,562 L782,562" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="784" y="538" width="160" height="48" rx="8" class="green" />
+<text x="864" y="558" class="green-t b" text-anchor="middle">live again</text>
+<text x="864" y="576" class="green-t s" text-anchor="middle">nothing missing</text>
+</svg>

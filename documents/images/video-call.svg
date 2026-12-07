@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="620" viewBox="0 0 1000 620" role="img" aria-labelledby="title desc">
+<title id="title">Room video call</title>
+<desc id="desc">People in a room join a video call through a self-hosted LiveKit SFU. DropHere issues a short-lived access token to holders of a room chat token; LiveKit forwards audio, video and screen share; webhooks report the participant count back into the room.</desc>
+<style>
+  text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+  .bg{fill:#ffffff}
+  .panel{fill:#f6f8fa;stroke:#d0d7de}
+  .box{fill:#ffffff;stroke:#afb8c1}
+  .t{fill:#1f2328}
+  .m{fill:#656d76}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .h1{font-size:20px;font-weight:700}
+  .h2{font-size:14px;font-weight:700}
+  .b{font-size:12.5px}
+  .s{font-size:11px}
+  .blue{fill:#ddf4ff;stroke:#0969da}
+  .blue-t{fill:#0550ae}
+  .amber{fill:#fff8c5;stroke:#bf8700}
+  .amber-t{fill:#7d4e00}
+  .purple{fill:#fbefff;stroke:#8250df}
+  .purple-t{fill:#6639ba}
+  .green{fill:#dafbe1;stroke:#1a7f37}
+  .green-t{fill:#116329}
+  .red{fill:#ffebe9;stroke:#cf222e}
+  .red-t{fill:#a40e26}
+  .line{stroke:#57606a;fill:none}
+  .dash{stroke-dasharray:5 4}
+  .head{fill:#57606a}
+  .step{fill:#0969da}
+  .step-t{fill:#ffffff;font-weight:700}
+  @media (prefers-color-scheme: dark){
+    .bg{fill:#0d1117}
+    .panel{fill:#161b22;stroke:#30363d}
+    .box{fill:#0d1117;stroke:#484f58}
+    .t{fill:#e6edf3}
+    .m{fill:#8d96a0}
+    .blue{fill:#0c2d6b;stroke:#4493f8}
+    .blue-t{fill:#a5d6ff}
+    .amber{fill:#3b2300;stroke:#d29922}
+    .amber-t{fill:#f8e3a1}
+    .purple{fill:#271052;stroke:#a371f7}
+    .purple-t{fill:#e2c5ff}
+    .green{fill:#04260f;stroke:#3fb950}
+    .green-t{fill:#7ee787}
+    .red{fill:#3c0a0f;stroke:#f85149}
+    .red-t{fill:#ffa198}
+    .line{stroke:#8d96a0}
+    .head{fill:#8d96a0}
+    .step{fill:#1f6feb}
+  }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" class="head"/>
+  </marker>
+</defs>
+<rect class="bg" width="1000" height="620" rx="12"/>
+<text x="32" y="44" class="t h1" text-anchor="start">Room video call</text>
+<text x="32" y="66" class="m b" text-anchor="start">Up to 50 people per room · self-hosted LiveKit SFU · audio, video and screen sharing in the browser</text>
+<rect x="32" y="84" width="250" height="340" rx="10" class="panel" />
+<text x="48" y="108" class="t h2" text-anchor="start">Browser</text>
+<rect x="48" y="120" width="218" height="128" rx="8" class="box" />
+<rect x="56" y="128" width="64" height="50" rx="4" class="blue" />
+<rect x="126" y="128" width="64" height="50" rx="4" class="green" />
+<rect x="196" y="128" width="64" height="50" rx="4" class="green" />
+<rect x="56" y="184" width="64" height="50" rx="4" class="green" />
+<rect x="126" y="184" width="64" height="50" rx="4" class="green" />
+<rect x="196" y="184" width="64" height="50" rx="4" class="green" />
+<text x="88" y="157" class="blue-t s" text-anchor="middle">speaker</text>
+<text x="48" y="268" class="m s" text-anchor="start">Pages of tiles: phone 4, tablet 6,</text>
+<text x="48" y="284" class="m s" text-anchor="start">desktop 9, large screen 16</text>
+<text x="48" y="300" class="m s" text-anchor="start">The speaker moves to page one;</text>
+<text x="48" y="316" class="m s" text-anchor="start">screen share is shown large</text>
+<text x="48" y="340" class="m s" text-anchor="start">Keeps running in a mini bar</text>
+<text x="48" y="356" class="m s" text-anchor="start">while you open files</text>
+<text x="48" y="388" class="blue-t s mono" text-anchor="start">simulcast · dynacast ·</text>
+<text x="48" y="404" class="blue-t s mono" text-anchor="start">adaptive stream</text>
+<rect x="330" y="84" width="300" height="200" rx="10" class="panel" />
+<text x="346" y="108" class="t h2" text-anchor="start">DropHere server</text>
+<circle cx="356" cy="134" r="10" class="step"/>
+<text x="356" y="138" class="step-t s" text-anchor="middle">1</text>
+<text x="374" y="138" class="t b" text-anchor="start">Holds a room chat token?</text>
+<circle cx="356" cy="166" r="10" class="step"/>
+<text x="356" y="170" class="step-t s" text-anchor="middle">2</text>
+<text x="374" y="170" class="t b" text-anchor="start">POST /call/token → LiveKit JWT</text>
+<text x="374" y="188" class="m s mono" text-anchor="start">room drophere-&lt;number&gt;, max 50</text>
+<circle cx="356" cy="216" r="10" class="step"/>
+<text x="356" y="220" class="step-t s" text-anchor="middle">4</text>
+<text x="374" y="220" class="t b" text-anchor="start">Webhook → participant count</text>
+<text x="374" y="238" class="m s" text-anchor="start">pushed to everyone on the room channel</text>
+<circle cx="356" cy="262" r="10" class="step"/>
+<text x="356" y="266" class="step-t s" text-anchor="middle">5</text>
+<text x="374" y="266" class="t b" text-anchor="start">Owner mutes / removes (LiveKit API)</text>
+<rect x="678" y="84" width="290" height="340" rx="10" class="panel" />
+<text x="694" y="108" class="t h2" text-anchor="start">LiveKit (self-hosted)</text>
+<rect x="694" y="120" width="258" height="92" rx="8" class="purple" />
+<text x="706" y="140" class="purple-t h2" text-anchor="start">SFU</text>
+<text x="706" y="158" class="purple-t s" text-anchor="start">Forwards each person’s tracks</text>
+<text x="706" y="173" class="purple-t s" text-anchor="start">to the others (no mixing);</text>
+<text x="706" y="188" class="purple-t s" text-anchor="start">quality adapts per viewer</text>
+<rect x="694" y="224" width="258" height="76" rx="8" class="amber" />
+<text x="706" y="244" class="amber-t h2" text-anchor="start">Caddy · wss on 443</text>
+<text x="706" y="262" class="amber-t s" text-anchor="start">Automatic TLS certificates</text>
+<text x="706" y="277" class="amber-t s" text-anchor="start">(Let’s Encrypt / ZeroSSL)</text>
+<rect x="694" y="312" width="258" height="92" rx="8" class="green" />
+<text x="706" y="332" class="green-t h2" text-anchor="start">TURN</text>
+<text x="706" y="350" class="green-t s" text-anchor="start">3478/UDP and 5349/TLS for</text>
+<text x="706" y="365" class="green-t s" text-anchor="start">networks that block UDP media;</text>
+<text x="706" y="380" class="green-t s" text-anchor="start">media 7881/TCP, 7882/UDP</text>
+<path d="M282,150 L328,150" class="line" stroke-width="1.6" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<circle cx="318" cy="340" r="10" class="step"/>
+<text x="318" y="344" class="step-t s" text-anchor="middle">3</text>
+<text x="336" y="344" class="t b" text-anchor="start">Connect with the token</text>
+<path d="M282,364 L676,364" class="line" stroke-width="1.6" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<text x="480" y="384" class="m s" text-anchor="middle">wss signaling + audio / video / screen share</text>
+<path d="M676,236 L632,222" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M630,262 L676,268" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="32" y="448" width="936" height="152" rx="10" class="panel" />
+<text x="48" y="472" class="t h2" text-anchor="start">Lifecycle</text>
+<rect x="48" y="486" width="216" height="96" rx="8" class="blue" />
+<text x="60" y="506" class="blue-t h2" text-anchor="start">Join</text>
+<text x="60" y="524" class="blue-t s" text-anchor="start">Name from chat (or</text>
+<text x="60" y="539" class="blue-t s" text-anchor="start">CAFECA handle); camera</text>
+<text x="60" y="554" class="blue-t s" text-anchor="start">and mic are optional</text>
+<path d="M266,534 L274,534" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="276" y="486" width="216" height="96" rx="8" class="green" />
+<text x="288" y="506" class="green-t h2" text-anchor="start">In the call</text>
+<text x="288" y="524" class="green-t s" text-anchor="start">Count shown in the room</text>
+<text x="288" y="539" class="green-t s" text-anchor="start">before joining; 51st</text>
+<text x="288" y="554" class="green-t s" text-anchor="start">person is refused</text>
+<path d="M494,534 L502,534" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="504" y="486" width="216" height="96" rx="8" class="amber" />
+<text x="516" y="506" class="amber-t h2" text-anchor="start">Moderation</text>
+<text x="516" y="524" class="amber-t s" text-anchor="start">Owner mutes or removes</text>
+<text x="516" y="539" class="amber-t s" text-anchor="start">participants</text>
+<path d="M722,534 L730,534" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="732" y="486" width="216" height="96" rx="8" class="red" />
+<text x="744" y="506" class="red-t h2" text-anchor="start">Room ends</text>
+<text x="744" y="524" class="red-t s" text-anchor="start">Expiry or cleanup closes</text>
+<text x="744" y="539" class="red-t s" text-anchor="start">the LiveKit room for</text>
+<text x="744" y="554" class="red-t s" text-anchor="start">everyone</text>
+</svg>

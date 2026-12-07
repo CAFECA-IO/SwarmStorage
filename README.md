@@ -14,6 +14,9 @@ SwarmStorage is a decentralized, private storage solution designed for secure an
 - **High Availability**: Resilient to node failures via Reed-Solomon erasure coding.
 - **Distributed Architecture**: Decentralized storage nodes participating in a swarm.
 - **Reward System**: Incentive mechanism for nodes verifying and storing data shards.
+- **Collaborative Documents**: Write Markdown together in a room, with sections, comments, history and PDF export.
+- **Room Chat**: Messages are kept for as long as the room exists and survive dropped connections.
+- **Video Calls**: Up to 50 people per room through a self-hosted LiveKit server.
 
 ## Laria Engine
 
@@ -70,6 +73,58 @@ const { metadata, key } = await encodeFile('./video.mp4', './shards/video');
 const result = await recoverFile('./shards/video', './restored.mp4', key);
 console.log(result.usedShards, result.missingShards, result.reconstructed);
 ```
+
+## Working Together in a Room
+
+Besides files, every room has a shared document editor, a chat and a video call. All three use the same identity as uploads (a per-browser key, or a CAFECA account when signed in) and follow the room's access rules: a password-protected room needs the password, and in a paid room only the owner and buyers can open documents and read the chat.
+
+### Collaborative Documents
+
+Any Markdown file in the room can be opened in the editor, and **New document** creates one. Several people can write at once: the document is split into parts (headings, paragraphs, equations, diagrams), and clicking a part gives you an edit lock on it while everyone else sees who is writing. Each change is broadcast to the room in order and auto-saved to the `.md` file (3 seconds after the last change, at most every 15 seconds).
+
+<p align="center">
+  <img src="documents/images/collab-docs.svg" alt="Collaborative documents: people in the room lock and commit parts of a Markdown document; the server broadcasts each change in order and auto-saves the .md file plus sections, comments and history" width="100%" />
+</p>
+
+- **Sections**: `##` headings can be assigned to people with a status (to write, writing, in review, done), and the room owner or the document's creator can limit editing to each section's assignee.
+- **Comments and history**: comment on any part, reply and resolve; every change is recorded (last 300) and can be restored.
+- **Rich content**: tables, images from the room, `$$ … $$` equations (KaTeX) and `mermaid` diagrams.
+- **PDF**: choose paper, margins and theme, then download the PDF or save it to the room.
+- **No lost drafts**: if a lock expires (for example in a background tab) or the server restarts, saving still works as long as nobody else changed that part; if someone did, your version is added right below theirs. Unsaved text is also kept in the browser and offered back the next time the document is opened.
+
+### Room Chat
+
+Messages are stored in the room folder (`.chat/messages.jsonl`, newest 10,000) and deleted together with the room. They are pushed to everyone in the room over Server-Sent Events; message text never appears in the server logs.
+
+<p align="center">
+  <img src="documents/images/room-chat.svg" alt="Room chat: a message is checked, appended to the room's chat history and pushed over Server-Sent Events; joining loads the latest 100 messages, reconnecting resumes from the last message, and in paid rooms only the owner and buyers receive messages" width="100%" />
+</p>
+
+- **Joining** shows the latest 100 messages; **Load earlier messages** pages back 100 at a time.
+- **Dropped connections**: the server sends a heartbeat every 25 seconds. If nothing arrives for 60 seconds, or the tab wakes up after a while, the browser reconnects and the server sends only the messages it missed. Other room events (new or deleted files, settings) are replayed from a 2-minute buffer, and the file list is reloaded if the gap was longer.
+- **Limits**: up to 1,000 characters per message and 5 messages per 5 seconds per person.
+
+| API | Description |
+|-----|-------------|
+| `POST /api/v1/room/:id/chat/join` | Get a chat token and a nickname |
+| `GET /api/v1/room/:id/chat/stream?token=` | Event stream: messages, people joining and leaving, uploads, file changes |
+| `POST /api/v1/room/:id/chat` | Send a message (`Authorization: Bearer <chat token>`) |
+| `GET /api/v1/room/:id/chat?before=<seq>` | 100 earlier messages (`Authorization: Bearer <chat token>`) |
+
+### Video Calls
+
+Calls run on a self-hosted [LiveKit](https://livekit.io) server (an SFU: it forwards each person's audio, video and screen share to the others without mixing). Anyone holding a room chat token can join; DropHere gives them a short-lived LiveKit token for the room `drophere-<number>`.
+
+<p align="center">
+  <img src="documents/images/video-call.svg" alt="Room video call: the browser gets a LiveKit token from DropHere, connects to the self-hosted LiveKit SFU over wss on port 443 with TURN as a fallback, and webhooks report the participant count back into the room" width="100%" />
+</p>
+
+- **Up to 50 people** per room (`CALL_MAX_PARTICIPANTS`); the number already in the call is shown before joining.
+- **Layout**: pages of tiles (phone 4, tablet 6, desktop 9, large screen 16), the current speaker moves to the first page, and screen sharing is shown large. While you open files the call stays in a small bar.
+- **Quality**: simulcast, dynacast and adaptive stream, so each viewer receives the resolution their tile and connection need.
+- **Moderation**: the room owner can mute or remove participants. The call ends for everyone when the room expires or is cleaned up.
+
+To deploy LiveKit, see [`deploy/livekit/`](deploy/livekit/): it generates its own API keys and gets TLS certificates automatically. Then set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` (see `.env.example`); calls are hidden while they are unset. Open 80/TCP (certificate challenges), 443/TCP (wss), 7881/TCP and 7882/UDP (media), and 3478/UDP and 5349/TCP (TURN).
 
 ## Tech Stack
 
