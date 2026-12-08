@@ -9,13 +9,15 @@ import {
   isServiceRoom,
   isServiceRoomId,
   readRoomConfig,
+  uploaderIdFor,
   writeRoomConfig,
   type IRoomConfig,
   type IRoomReader,
   type TRoomAccess,
 } from '@/lib/room_access';
 import { listRoomFiles, releaseShards, roomShardCids, sanitizeRoomName, invalidateRoomFiles } from '@/lib/room_store';
-import { closeRoom } from '@/lib/chat_hub';
+import { closeRoom, revokeChatMembers } from '@/lib/chat_hub';
+import { endCall, getCallConfig, moderateCall } from '@/lib/call_service';
 import { forgetRoomMessages } from '@/lib/chat_store';
 import { listUploads, removeUpload } from '@/lib/s3_multipart';
 import { withRoomLock } from '@/lib/room_paid';
@@ -199,6 +201,7 @@ export async function deleteServiceRoom(roomId: string, memberHash: string, requ
     const cids = await roomShardCids(entry.roomPath);
     for (const upload of await listUploads(roomId)) await removeUpload(upload.uploadId).catch(() => undefined);
     closeRoom(roomId);
+    await endCall(roomId).catch(() => undefined);
     await fs.rm(entry.roomPath, { recursive: true, force: true });
     invalidateRoomFiles();
     forgetRoomMessages(roomId);
@@ -249,6 +252,16 @@ export async function updateServiceRoom(
     }
     if (next.readers!.length > MAX_ROOM_READERS) return { error: `A room can be shared with up to ${MAX_ROOM_READERS} accounts`, code: 'limit' as const };
     await writeRoomConfig(entry.roomPath, next);
+    // Info: (20261208 - Luphia) 取消授權的帳戶立即離開聊天 (與通話：之後無法再取得入場憑證)
+    revokeChatMembers(roomId, hash => isRoomOwner(next, hash) || isRoomReader(next, hash));
+    const callConfig = getCallConfig();
+    const removed = (entry.config.readers ?? []).filter(r => !next.readers!.some(n => n.account === r.account));
+    if (callConfig) {
+      for (const r of removed) {
+        const identity = uploaderIdFor(roomId, accountMemberHash(r.account));
+        if (identity) moderateCall(callConfig, roomId, identity, 'remove').catch(() => undefined);
+      }
+    }
     return summaryOf({ ...entry, config: next }, memberHash);
   });
 }

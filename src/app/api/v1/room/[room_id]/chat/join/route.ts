@@ -5,6 +5,7 @@ import { ApiCode } from '@/lib/status';
 import { checkRoomAccess, clientIdFrom, memberHashFromRequest } from '@/lib/room_access';
 import { issueChatToken, onlineCount } from '@/lib/chat_hub';
 import { sessionFromHeaders } from '@/lib/auth_session';
+import { resolveBearerToken } from '@/lib/access_keys';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +13,8 @@ export const dynamic = 'force-dynamic';
  * Info: (20261105 - Luphia) 處理 POST /api/v1/room/[room_id]/chat/join
  * 驗證房間密碼與到期時間後，發給聊天 token 與匿名暱稱
  * (EventSource 無法帶自訂標頭，因此改用 token 連線)
+ * Info: (20261208 - Luphia) 外部服務：Authorization: Bearer <MCP token> 以存取金鑰的身分加入 (CAFECA 帳戶的代稱作為暱稱)；
+ * CAFECA Room 也可加入 (只限房主與授權的帳戶)
  */
 export async function POST(
   request: NextRequest,
@@ -19,12 +22,18 @@ export async function POST(
 ) {
   try {
     const { room_id: roomId } = await params;
-    const memberHash = memberHashFromRequest(request.headers);
-    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers));
-    if (!access.ok) return jsonFail(access.code, access.message);
-
+    const auth = request.headers.get('authorization') ?? '';
+    let memberHash = memberHashFromRequest(request.headers);
     // Info: (20261108 - Luphia) 以 CAFECA 登入且同意提供代稱時，以代稱作為暱稱
-    const handle = sessionFromHeaders(request.headers)?.handle ?? null;
+    let handle = sessionFromHeaders(request.headers)?.handle ?? null;
+    if (auth) {
+      const key = auth.startsWith('Bearer ') ? await resolveBearerToken(auth.slice(7).trim()) : null;
+      if (!key) return jsonFail(ApiCode.UNAUTHORIZED, 'Invalid or revoked access key');
+      memberHash = key.memberHash;
+      handle = key.handle;
+    }
+    const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers), { allowService: true });
+    if (!access.ok) return jsonFail(access.code, access.message);
     // Info: (20261120 - Luphia) 付費房：更新聊天推送的閘門 (重啟後第一個加入的人會建立)
     await refreshGate(roomId, access.config);
     const { token, member, expiresAt } = issueChatToken(roomId, access.expiresAt, memberHash, handle);

@@ -460,6 +460,30 @@ export function closeRoom(roomId: string) {
   });
 }
 
+/**
+ * Info: (20261208 - Luphia)
+ * 收回不再有權限的成員 (CAFECA Room 取消授權)：作廢其聊天 token 並關閉連線 (通話入場憑證也需要聊天 token)
+ */
+export function revokeChatMembers(roomId: string, stillAllowed: (memberHash: string | null) => boolean) {
+  const revoked = new Set<string>();
+  state.tokens.forEach((token, key) => {
+    if (token.roomId === roomId && !stillAllowed(token.memberHash)) {
+      state.tokens.delete(key);
+      revoked.add(key);
+    }
+  });
+  if (revoked.size === 0) return;
+  state.rooms.get(roomId)?.forEach(conn => {
+    if (!revoked.has(conn.token)) return;
+    try {
+      conn.send({ type: 'error', message: 'Your access to this room was removed' });
+      conn.close();
+    } catch {
+      // Info: (20261208 - Luphia) ignore
+    }
+  });
+}
+
 export function onlineCount(roomId: string): number {
   return membersOf(roomId).length;
 }

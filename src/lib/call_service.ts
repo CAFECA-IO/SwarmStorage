@@ -74,7 +74,7 @@ export const callRoomName = (config: ICallConfig, roomId: string) => `${config.r
 export const roomIdFromCallRoom = (config: ICallConfig, name: string | undefined): string | null => {
   if (!name?.startsWith(config.roomPrefix)) return null;
   const roomId = name.slice(config.roomPrefix.length);
-  return /^\d{6}$/.test(roomId) ? roomId : null;
+  return /^(\d{6}|[0-9a-f]{16})$/.test(roomId) ? roomId : null;
 };
 
 export async function listCallParticipants(config: ICallConfig, roomId: string): Promise<ICallParticipant[]> {

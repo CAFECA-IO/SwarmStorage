@@ -2,7 +2,7 @@ import path from 'path';
 import { NextRequest } from 'next/server';
 import { jsonFail } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
-import { ROOM_BASE_DIR, isValidRoomId, readRoomConfig } from '@/lib/room_access';
+import { ROOM_BASE_DIR, isStoredRoomId, readRoomConfig } from '@/lib/room_access';
 import { closeRoom, resolveChatToken, subscribe, type TChatEvent } from '@/lib/chat_hub';
 import { loadRoomMessages } from '@/lib/chat_store';
 import { promises as fs } from 'fs';
@@ -39,7 +39,8 @@ export async function GET(
 ) {
   const { room_id: roomId } = await params;
   const token = request.nextUrl.searchParams.get('token');
-  if (!isValidRoomId(roomId)) return jsonFail(ApiCode.VALIDATION_ERROR, 'Invalid room number');
+  // Info: (20261208 - Luphia) 含 CAFECA Room：token 只在通過存取檢查後發出
+  if (!isStoredRoomId(roomId)) return jsonFail(ApiCode.VALIDATION_ERROR, 'Invalid room number');
   if (!token || !resolveChatToken(roomId, token)) {
     return jsonFail(ApiCode.UNAUTHORIZED, 'Invalid or expired chat token');
   }
