@@ -19,6 +19,16 @@ export interface IStoredMessage {
   authorId: string | null;
   text: string;
   sentAt: number;
+  // Info: (20261208 - Luphia) 位置訊息：座標、精確度與位置截圖 (存於 .chat/locations/<id>.jpg；圖磚取不到時為 null)
+  location?: IMessageLocation;
+}
+
+export interface IMessageLocation {
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+  // Info: (20261208 - Luphia) attribution：地圖來源 (顯示在聊天泡泡)
+  image: { width: number; height: number; zoom: number; attribution?: string } | null;
 }
 
 const CACHE_SIZE = 500;
@@ -101,6 +111,11 @@ export async function appendMessage(roomId: string, message: Omit<IStoredMessage
         await fs.writeFile(tmp, kept.map(m => JSON.stringify(m)).join('\n') + '\n');
         await fs.rename(tmp, file);
         room.count = kept.length;
+        // Info: (20261208 - Luphia) 不再提供的訊息的位置截圖一併刪除
+        const keepImages = new Set(kept.filter(m => m.location?.image).map(m => `${m.id}.jpg`));
+        const dir = path.join(path.dirname(file), 'locations');
+        const images = await fs.readdir(dir).catch(() => [] as string[]);
+        await Promise.all(images.filter(f => !keepImages.has(f)).map(f => fs.rm(path.join(dir, f), { force: true })));
       }
     });
   await room.writing;
@@ -141,4 +156,33 @@ export async function messagesBefore(roomId: string, before: number, limit: numb
 // Info: (20261205 - Luphia) 房間到期或刪除：清掉記憶體 (檔案隨房間目錄一起刪除)
 export function forgetRoomMessages(roomId: string) {
   rooms.delete(roomId);
+}
+
+// Info: (20261208 - Luphia) 位置截圖：與聊天紀錄放在同一個目錄 (不進 IPFS)，房間刪除時一起刪除
+const locationImageOf = (roomId: string, id: string) => path.join(ROOM_DATA_DIR, roomId, '.chat', 'locations', `${id}.jpg`);
+const isMessageId = (id: string) => /^[0-9a-f-]{36}$/.test(id);
+
+export async function saveLocationImage(roomId: string, id: string, bytes: Buffer): Promise<void> {
+  if (!isMessageId(id)) throw new Error('Invalid message id');
+  const file = locationImageOf(roomId, id);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, bytes);
+}
+
+/**
+ * Info: (20261208 - Luphia)
+ * 讀取位置截圖：訊息必須仍在可提供的範圍內 (最新 10,000 則)
+ */
+export async function readLocationImage(roomId: string, id: string): Promise<Buffer | null> {
+  if (!isMessageId(id)) return null;
+  const room = roomOf(roomId);
+  await room.ready;
+  const cached = room.recent.find(m => m.id === id);
+  const message = cached ?? (await readAll(roomId)).find(m => m.id === id);
+  if (!message || !message.location?.image || !visible(room, message)) return null;
+  try {
+    return await fs.readFile(locationImageOf(roomId, id));
+  } catch {
+    return null;
+  }
 }

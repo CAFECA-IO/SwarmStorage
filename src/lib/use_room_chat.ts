@@ -28,6 +28,10 @@ export interface IRoomChat {
   entries: TChatEntry[];
   sendError: string;
   send: (text: string) => Promise<boolean>;
+  // Info: (20261208 - Luphia) 分享位置 (伺服器附上位置截圖)；text 為選填的說明
+  sendLocation: (location: IShareLocation, text?: string) => Promise<boolean>;
+  // Info: (20261208 - Luphia) 取得位置截圖 (需要聊天 token，回傳 blob 網址；同一則只下載一次)
+  locationImage: (messageId: string) => Promise<string | null>;
   // Info: (20261105 - Luphia) 房間中進行中的上傳 (含自己的)
   uploads: IUploadStatus[];
   reportUpload: (report: IUploadReportInput) => Promise<boolean>;
@@ -46,6 +50,12 @@ export interface IRoomChat {
   subscribe: (listener: (event: TChatEvent) => void) => () => void;
   // Info: (20261106 - Luphia) 通話人數 (由伺服器推送；尚未收到時為 null)
   callParticipants: number | null;
+}
+
+export interface IShareLocation {
+  lat: number;
+  lng: number;
+  accuracy: number | null;
 }
 
 export interface IUploadReportInput {
@@ -374,8 +384,8 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
     };
   }, [enabled, roomId]);
 
-  const send = useCallback(
-    async (text: string): Promise<boolean> => {
+  const post = useCallback(
+    async (body: Record<string, unknown>): Promise<boolean> => {
       const token = tokenRef.current;
       if (!token || !roomId) return false;
       setSendError('');
@@ -383,7 +393,7 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
         const res = await fetch(`/api/v1/room/${roomId}/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ text }),
+          body: JSON.stringify(body),
         });
         const data = await res.json();
         if (data.code !== ApiCode.OK) {
@@ -395,6 +405,37 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
         setSendError('Network error, message not sent');
         return false;
       }
+    },
+    [roomId]
+  );
+
+  const send = useCallback((text: string) => post({ text }), [post]);
+  const sendLocation = useCallback((location: IShareLocation, text = '') => post({ location, text }), [post]);
+
+  // Info: (20261208 - Luphia) 位置截圖快取 (blob 網址)，離開房間時釋放
+  const imagesRef = useRef(new Map<string, Promise<string | null>>());
+  useEffect(() => {
+    const images = imagesRef.current;
+    return () => {
+      images.forEach(p => p.then(url => url && URL.revokeObjectURL(url)));
+      images.clear();
+    };
+  }, [roomId]);
+  const locationImage = useCallback(
+    (messageId: string): Promise<string | null> => {
+      const cached = imagesRef.current.get(messageId);
+      if (cached) return cached;
+      const token = tokenRef.current;
+      if (!token || !roomId) return Promise.resolve(null);
+      const loading = fetch(`/api/v1/room/${roomId}/chat/location/${encodeURIComponent(messageId)}`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(async res => (res.ok ? URL.createObjectURL(await res.blob()) : null))
+        .catch(() => null);
+      imagesRef.current.set(messageId, loading);
+      // Info: (20261208 - Luphia) 失敗時不保留，之後 (例如重連取得新 token) 可再試
+      loading.then(url => {
+        if (!url) imagesRef.current.delete(messageId);
+      });
+      return loading;
     },
     [roomId]
   );
@@ -469,5 +510,7 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
     entries,
     sendError,
     send,
+    sendLocation,
+    locationImage,
   };
 }

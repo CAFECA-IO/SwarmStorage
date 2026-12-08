@@ -10,6 +10,7 @@ export const dynamic = 'force-dynamic';
 /**
  * Info: (20261105 - Luphia) 處理 POST /api/v1/room/[room_id]/chat
  * Authorization: Bearer <chat token>，body: { text }
+ * Info: (20261208 - Luphia) 位置訊息：body: { location: { lat, lng, accuracy? }, text? }，伺服器附上位置截圖
  * 訊息存進房間的聊天紀錄 (房間存在期間保留) 並轉發給在線成員；伺服器 log 不記錄內容
  */
 export async function POST(
@@ -23,22 +24,23 @@ export async function POST(
     const auth = request.headers.get('authorization') || '';
     const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : null;
 
-    let text: unknown = null;
+    let body: { text?: unknown; location?: unknown } | null = null;
     try {
-      text = (await request.json())?.text;
+      body = await request.json();
     } catch {
       return jsonFail(ApiCode.VALIDATION_ERROR, 'Invalid JSON body');
     }
 
-    const result = await publish(roomId, token, text);
+    const result = await publish(roomId, token, body?.text ?? null, body?.location);
     if (!result.ok) {
       if (result.reason === 'token') return jsonFail(ApiCode.UNAUTHORIZED, 'Invalid or expired chat token');
       if (result.reason === 'locked') return jsonFail(ApiCode.FORBIDDEN, 'Unlock this room to join the chat');
       if (result.reason === 'rate') return jsonFail(ApiCode.RATE_LIMIT, 'Too many messages, slow down');
+      if (result.reason === 'location') return jsonFail(ApiCode.VALIDATION_ERROR, 'Invalid location: lat -90 to 90, lng -180 to 180, accuracy in meters');
       return jsonFail(ApiCode.VALIDATION_ERROR, `Message must be 1-${CHAT_MAX_LENGTH} characters`);
     }
 
-    return jsonOk({ id: result.message.id, sentAt: result.message.sentAt, seq: result.message.seq });
+    return jsonOk({ id: result.message.id, sentAt: result.message.sentAt, seq: result.message.seq, location: result.message.location ?? null });
   } catch (error) {
     // Info: (20261105 - Luphia) 只記錄錯誤類型，不記錄訊息內容
     console.error('[Chat] Send failed:', error instanceof Error ? error.name : 'unknown');

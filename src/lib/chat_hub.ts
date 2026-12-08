@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'crypto';
 import type { IPdfFitJob } from '@/lib/pdf_fit_plan';
 import { uploaderIdFor } from '@/lib/room_access';
-import { appendMessage, forgetRoomMessages, messagesForJoin } from '@/lib/chat_store';
+import { appendMessage, forgetRoomMessages, messagesForJoin, saveLocationImage, type IMessageLocation } from '@/lib/chat_store';
 
 /**
  * Info: (20261105 - Luphia)
@@ -35,6 +35,8 @@ export interface IChatMessage extends IChatMember {
   seq: number;
   // Info: (20261205 - Luphia) 發訊者在這個房間的固定代號 (重新整理後仍能認出自己的訊息)
   authorId: string | null;
+  // Info: (20261208 - Luphia) 位置訊息 (text 為選填的說明)；截圖以 GET /api/v1/room/[id]/chat/location/[message id] 取得
+  location?: IMessageLocation;
 }
 
 // Info: (20261205 - Luphia) 進房或重連時一次送出的訊息數上限
@@ -386,33 +388,50 @@ export function subscribe(
   };
 }
 
-export type TPublishResult = { ok: true; message: IChatMessage } | { ok: false; reason: 'token' | 'rate' | 'length' | 'locked' };
+export type TPublishResult = { ok: true; message: IChatMessage } | { ok: false; reason: 'token' | 'rate' | 'length' | 'locked' | 'location' };
 
 /**
  * Info: (20261105 - Luphia)
  * 發送訊息：驗證 token、長度與頻率後存進房間的聊天紀錄並廣播 (房間到期或刪除時一併刪除)
  */
-export async function publish(roomId: string, token: string | null, rawText: unknown): Promise<TPublishResult> {
+export async function publish(roomId: string, token: string | null, rawText: unknown, rawLocation: unknown = undefined): Promise<TPublishResult> {
   const entry = resolveChatToken(roomId, token);
   if (!entry) return { ok: false, reason: 'token' };
   if (!canUseChat(roomId, entry.memberHash)) return { ok: false, reason: 'locked' };
 
+  // Info: (20261208 - Luphia) 位置訊息：座標必填，文字為選填的說明
+  const { mapAttribution, parseLocation, renderLocationMap } = await import('@/lib/location_map');
+  const location = rawLocation === undefined || rawLocation === null ? null : parseLocation(rawLocation);
+  if (rawLocation !== undefined && rawLocation !== null && !location) return { ok: false, reason: 'location' };
   const text = typeof rawText === 'string' ? rawText.replace(/\r\n?/g, '\n').trim() : '';
-  if (!text || text.length > CHAT_MAX_LENGTH) return { ok: false, reason: 'length' };
+  if ((!text && !location) || text.length > CHAT_MAX_LENGTH) return { ok: false, reason: 'length' };
 
   const now = Date.now();
   entry.sentAt = entry.sentAt.filter(t => now - t < RATE_WINDOW_MS);
   if (entry.sentAt.length >= RATE_MAX_MESSAGES) return { ok: false, reason: 'rate' };
   entry.sentAt.push(now);
 
+  // Info: (20261208 - Luphia) 位置截圖先存好，訊息送出時對方就能讀取；圖磚取不到時只附座標
+  const id = randomUUID();
+  let stored: IMessageLocation | undefined;
+  if (location) {
+    const map = await renderLocationMap(location).catch(err => {
+      console.warn('[Chat] Location map failed:', err instanceof Error ? err.message : err);
+      return null;
+    });
+    if (map) await saveLocationImage(roomId, id, map.bytes);
+    stored = { ...location, image: map ? { width: map.width, height: map.height, zoom: map.zoom, attribution: mapAttribution() } : null };
+  }
+
   // Info: (20261205 - Luphia) 先存進房間的聊天紀錄，再轉發
   const message: IChatMessage = await appendMessage(roomId, {
-    id: randomUUID(),
+    id,
     memberId: entry.memberId,
     nickname: entry.nickname,
     authorId: uploaderIdFor(roomId, entry.memberHash),
     text,
     sentAt: now,
+    ...(stored ? { location: stored } : {}),
   });
   broadcast(roomId, { type: 'message', message });
   return { ok: true, message };
