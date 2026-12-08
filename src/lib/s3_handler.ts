@@ -1,6 +1,8 @@
 import { randomBytes } from 'crypto';
-import { clientIdFrom, isValidRoomId } from '@/lib/room_access';
+import { clientIdFrom, isServiceRoomId, isValidRoomId } from '@/lib/room_access';
 import { listRooms } from '@/lib/room_store';
+import { createServiceRoom, deleteServiceRoom, listServiceRooms } from '@/lib/service_rooms';
+import { isAccountMember } from '@/lib/accounts';
 import {
   checkWrite,
   commitShards,
@@ -30,7 +32,8 @@ import { MAX_PART_NUMBER, MAX_PART_SIZE, type IPartInfo, createUpload, getUpload
  * - 房間密碼：x-room-password 標頭 (或同名查詢參數)；房主的金鑰不需要密碼
  * - 支援：ListBuckets、HeadBucket、GetBucketLocation、ListObjects (V1/V2)、GetObject (Range、條件)、HeadObject、
  *   PutObject、CopyObject、DeleteObject、DeleteObjects、分段上傳 (Create / UploadPart / Complete / Abort / ListParts / ListMultipartUploads)
- * - 不支援：建立 / 刪除 bucket (房間在網站或 MCP 建立，到期自動刪除)、版本、ACL 寫入、標籤寫入
+ * - 不支援：建立 / 刪除 6 位數房間 (在網站或 MCP 建立，到期自動刪除)、版本、ACL 寫入、標籤寫入
+ * Info: (20261208 - Luphia) 服務房間 (16 字元 hex)：CreateBucket / DeleteBucket (需空房間)，只限 CAFECA 帳戶的金鑰
  */
 
 const XMLNS = 'http://s3.amazonaws.com/doc/2006-03-01/';
@@ -44,6 +47,7 @@ type TS3Code =
   | 'BadDigest'
   | 'BucketAlreadyExists'
   | 'BucketAlreadyOwnedByYou'
+  | 'BucketNotEmpty'
   | 'EntityTooLarge'
   | 'IncompleteBody'
   | 'InternalError'
@@ -70,6 +74,7 @@ type TS3Code =
   | 'RequestTimeTooSkewed'
   | 'SignatureDoesNotMatch'
   | 'SlowDown'
+  | 'TooManyBuckets'
   | 'XAmzContentSHA256Mismatch';
 
 const STATUS: Record<TS3Code, number> = {
@@ -78,6 +83,7 @@ const STATUS: Record<TS3Code, number> = {
   BadDigest: 400,
   BucketAlreadyExists: 409,
   BucketAlreadyOwnedByYou: 409,
+  BucketNotEmpty: 409,
   EntityTooLarge: 400,
   IncompleteBody: 400,
   InternalError: 500,
@@ -104,6 +110,7 @@ const STATUS: Record<TS3Code, number> = {
   RequestTimeTooSkewed: 403,
   SignatureDoesNotMatch: 403,
   SlowDown: 503,
+  TooManyBuckets: 400,
   XAmzContentSHA256Mismatch: 400,
 };
 
@@ -275,10 +282,12 @@ function parseRange(header: string | null, size: number): { start: number; end: 
 // ---------------------------------------------------------------- Service / Bucket
 
 async function listBuckets(req: IReq, memberHash: string | null): Promise<Response> {
-  const rooms = memberHash ? (await listRooms(memberHash, [])).filter(r => r.isOwner) : [];
-  const buckets = rooms
-    .sort((a, b) => (a.roomNumber < b.roomNumber ? -1 : 1))
-    .map(r => `<Bucket><Name>${r.roomNumber}</Name><CreationDate>${isoDate(r.createdAt ?? 0)}</CreationDate><BucketRegion>${S3_REGION}</BucketRegion></Bucket>`)
+  const rooms = memberHash ? (await listRooms(memberHash, [])).filter(r => r.isOwner).map(r => ({ id: r.roomNumber, createdAt: r.createdAt })) : [];
+  // Info: (20261208 - Luphia) 自己的服務房間也列出 (授權讀取的房間不列，與 S3 只列自己的 bucket 相同)
+  const service = memberHash ? (await listServiceRooms(memberHash)).owned.map(r => ({ id: r.id, createdAt: r.createdAt })) : [];
+  const buckets = [...rooms, ...service]
+    .sort((a, b) => (a.id < b.id ? -1 : 1))
+    .map(r => `<Bucket><Name>${r.id}</Name><CreationDate>${isoDate(r.createdAt ?? 0)}</CreationDate><BucketRegion>${S3_REGION}</BucketRegion></Bucket>`)
     .join('');
   const owner = memberHash ? memberHash.slice(0, 32) : 'anonymous';
   return xmlResponse(req, `<ListAllMyBucketsResult xmlns="${XMLNS}"><Owner><ID>${owner}</ID><DisplayName>${owner}</DisplayName></Owner><Buckets>${buckets}</Buckets></ListAllMyBucketsResult>`);
@@ -496,7 +505,7 @@ async function copyObjectResponse(req: IReq, ctx: IRoomContext, memberHash: stri
   const sourceKey = source.slice(slash + 1);
   let sourceCtx: IRoomContext = ctx;
   if (sourceBucket !== ctx.roomId) {
-    if (!isValidRoomId(sourceBucket)) return s3Error(req, 'NoSuchBucket', 'The specified source room does not exist');
+    if (!isValidRoomId(sourceBucket) && !isServiceRoomId(sourceBucket)) return s3Error(req, 'NoSuchBucket', 'The specified source room does not exist');
     const opened = await openRoom(sourceBucket, memberHash, req.headers.get('x-amz-copy-source-room-password'), uploaderName, clientIdFrom(req.headers));
     if (!opened.ok) return fromObjectError(req, opened);
     sourceCtx = opened.ctx;
@@ -652,6 +661,27 @@ const BUCKET_SUBRESOURCES_EMPTY: Record<string, [TS3Code, string]> = {
   tagging: ['NoSuchTagSet', 'The TagSet does not exist'],
 };
 
+// Info: (20261208 - Luphia) CreateBucket：建立服務房間 (房號即 bucket 名稱)
+async function createBucketResponse(req: IReq, memberHash: string | null, uploaderName: string | null): Promise<Response> {
+  if (!memberHash || !(await isAccountMember(memberHash))) {
+    return s3Error(req, 'AccessDenied', 'Creating service rooms needs an access key of a CAFECA account. Sign in with CAFECA on the website, then create a key on the API keys page.');
+  }
+  const created = await createServiceRoom({ ownerHash: memberHash, ownerName: uploaderName, id: req.bucket });
+  if ('error' in created) {
+    const code = created.code === 'owned' ? 'BucketAlreadyOwnedByYou' : created.code === 'taken' ? 'BucketAlreadyExists' : created.code === 'limit' ? 'TooManyBuckets' : 'InvalidBucketName';
+    return s3Error(req, code, created.error);
+  }
+  return emptyResponse(req, 200, { Location: `/${created.id}` });
+}
+
+// Info: (20261208 - Luphia) DeleteBucket：只限房主、房間必須是空的 (與 S3 相同)
+async function deleteBucketResponse(req: IReq, memberHash: string | null): Promise<Response> {
+  if (!memberHash) return s3Error(req, 'NoSuchBucket', 'The specified bucket does not exist');
+  const deleted = await deleteServiceRoom(req.bucket, memberHash, true);
+  if ('error' in deleted) return s3Error(req, deleted.code === 'not_empty' ? 'BucketNotEmpty' : 'NoSuchBucket', deleted.code === 'not_empty' ? deleted.error : 'The specified bucket does not exist');
+  return emptyResponse(req, 204);
+}
+
 async function bucketRequest(request: Request, req: IReq, ctx: IRoomContext): Promise<Response> {
   const q = req.query;
   switch (req.method) {
@@ -681,7 +711,7 @@ async function bucketRequest(request: Request, req: IReq, ctx: IRoomContext): Pr
       if (q.has('delete')) return deleteObjectsResponse(req, ctx, await request.text());
       return s3Error(req, 'NotImplemented', 'This request is not supported');
     case 'DELETE':
-      return s3Error(req, 'NotImplemented', 'Rooms cannot be deleted through S3; they are removed when they expire');
+      return s3Error(req, 'NotImplemented', 'Rooms cannot be deleted through S3; they are removed when they expire. Only service rooms (16-character IDs) can be deleted.');
     default:
       return s3Error(req, 'MethodNotAllowed', 'The specified method is not allowed against this resource');
   }
@@ -746,11 +776,16 @@ export async function handleS3(request: Request): Promise<Response> {
       if (req.method === 'GET' || req.method === 'HEAD') return listBuckets(req, memberHash);
       return s3Error(req, 'MethodNotAllowed', 'The specified method is not allowed against this resource');
     }
-    if (!isValidRoomId(req.bucket)) {
+    const service = isServiceRoomId(req.bucket);
+    if (!isValidRoomId(req.bucket) && !service) {
       if (req.method === 'PUT' && !req.key && req.query.size === 0) {
-        return s3Error(req, 'NotImplemented', 'Buckets are DropHere rooms: create a room on the website or with the MCP create_room tool, then use its 6-digit room number as the bucket name');
+        return s3Error(req, 'InvalidBucketName', 'New buckets are DropHere service rooms: use 16 hexadecimal characters (8 bytes) as the name, for example a3f09c1e5b7d2048');
       }
-      return s3Error(req, 'NoSuchBucket', 'Bucket names are 6-digit DropHere room numbers');
+      return s3Error(req, 'NoSuchBucket', 'Bucket names are 6-digit DropHere room numbers or 16-character service room IDs');
+    }
+    if (service && !req.key && req.query.size === 0) {
+      if (req.method === 'PUT') return await createBucketResponse(req, memberHash, uploaderName);
+      if (req.method === 'DELETE') return await deleteBucketResponse(req, memberHash);
     }
     const password = req.headers.get('x-room-password') ?? req.query.get('x-room-password') ?? null;
     const opened = await openRoom(req.bucket, memberHash, password, uploaderName, clientIdFrom(req.headers));

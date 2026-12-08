@@ -1,5 +1,5 @@
 import { downloadZip } from 'client-zip';
-import { downloadFromMetadata, isDownloadAllowed, type ILariaMetadata } from '@/lib/file_operator';
+import { downloadFromMetadata, isDownloadAllowed, type ILariaMetadata, type IShardAccess } from '@/lib/file_operator';
 import { guessMimeType } from '@/lib/file_types';
 import { baseName, parentOf } from '@/lib/folder_tree';
 
@@ -32,12 +32,16 @@ export async function chooseZipTarget(zipName: string): Promise<TSaveTarget> {
   }
 }
 
-const fetchFile = (metadata: ILariaMetadata): Promise<Blob> =>
+const fetchFile = (metadata: ILariaMetadata, access: IShardAccess): Promise<Blob> =>
   new Promise((resolve, reject) => {
-    downloadFromMetadata(metadata, {
-      onSuccess: raw => resolve(new Blob([raw], { type: guessMimeType(metadata.filename, metadata.mimeType) })),
-      onError: error => reject(new Error(error)),
-    });
+    downloadFromMetadata(
+      metadata,
+      {
+        onSuccess: raw => resolve(new Blob([raw], { type: guessMimeType(metadata.filename, metadata.mimeType) })),
+        onError: error => reject(new Error(error)),
+      },
+      access
+    );
   });
 
 export interface IZipProgress {
@@ -53,6 +57,7 @@ export interface IZipProgress {
 export async function downloadFolderZip(
   folder: string,
   files: ILariaMetadata[],
+  access: IShardAccess,
   target: Exclude<TSaveTarget, { kind: 'cancelled' }>,
   onProgress: (progress: IZipProgress) => void
 ): Promise<{ skipped: number; failed: number; blob?: Blob }> {
@@ -65,7 +70,7 @@ export async function downloadFolderZip(
   async function* entries() {
     for (const metadata of included) {
       try {
-        const blob = await fetchFile(metadata);
+        const blob = await fetchFile(metadata, access);
         yield { name: metadata.filename.slice(strip.length), input: blob, lastModified: metadata.uploadedAt ? new Date(metadata.uploadedAt) : new Date() };
       } catch (err) {
         progress.failed += 1;

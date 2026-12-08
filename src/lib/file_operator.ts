@@ -1,4 +1,14 @@
 import { ReedSolomonErasure } from '@/lib/reed_solomon_erasure';
+import { memberHeaders } from '@/lib/member';
+
+/**
+ * Info: (20261208 - Luphia)
+ * 下載分片時的房間與密碼：伺服器只提供請求者在該房間看得到的檔案的分片
+ */
+export interface IShardAccess {
+  roomId: string;
+  password?: string | null;
+}
 
 export interface IUploadCallbacks {
   onProgress?: (percentage: number) => void;
@@ -253,11 +263,12 @@ const uploadShard = async (
 /**
  * Info: (20251028 - Luphia) Helper to download a single file by CID from the backend
  */
-const downloadSingleFile = (cid: string): Promise<Blob> => {
+const downloadSingleFile = (cid: string, access: IShardAccess): Promise<Blob> => {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     // Info: (20260113 - Luphia) Using the existing GET endpoint pattern
-    xhr.open('GET', `/api/v1/file/${cid}`, true);
+    xhr.open('GET', `/api/v1/file/${encodeURIComponent(cid)}?room=${encodeURIComponent(access.roomId)}`, true);
+    Object.entries(memberHeaders({}, access.password)).forEach(([name, value]) => xhr.setRequestHeader(name, value));
     xhr.responseType = 'blob';
 
     xhr.onload = () => {
@@ -284,7 +295,8 @@ const downloadSingleFile = (cid: string): Promise<Blob> => {
 const fetchStripe = async (
   metadata: ILariaMetadata,
   stripeIndex: number,
-  onShardDone: () => void
+  onShardDone: () => void,
+  access: IShardAccess
 ): Promise<(Uint8Array | null)[]> => {
   const cids = metadata.shards.slice(stripeIndex * TOTAL_SHARDS, (stripeIndex + 1) * TOTAL_SHARDS);
   const shardSize = shardSizeOf(metadata);
@@ -292,7 +304,7 @@ const fetchStripe = async (
   await Promise.all(
     cids.map(async (cid, i) => {
       try {
-        const buffer = new Uint8Array(await (await downloadSingleFile(cid)).arrayBuffer());
+        const buffer = new Uint8Array(await (await downloadSingleFile(cid, access)).arrayBuffer());
         if (buffer.length === shardSize) shards[i] = buffer;
       } catch {
         // Info: (20260113 - Luphia) Missing shard
@@ -429,12 +441,12 @@ function isLariaMetadata(obj: unknown): obj is ILariaMetadata {
  * - If yes, downloads shards and reconstructs.
  * - If no, treats as direct file download.
  */
-export const downloadFile = async (cid: string, callbacks: IDownloadCallbacks) => {
+export const downloadFile = async (cid: string, callbacks: IDownloadCallbacks, access: IShardAccess) => {
   try {
     if (callbacks.onProgress) callbacks.onProgress(1); // Started
 
     // Info: (20251028 - Luphia) 1. Fetch the initial file/metadata
-    const initialBlob = await downloadSingleFile(cid);
+    const initialBlob = await downloadSingleFile(cid, access);
 
     let metadata: ILariaMetadata | null = null;
 
@@ -449,7 +461,7 @@ export const downloadFile = async (cid: string, callbacks: IDownloadCallbacks) =
     }
 
     if (metadata) {
-      await downloadFromMetadata(metadata, callbacks);
+      await downloadFromMetadata(metadata, callbacks, access);
     } else {
       // Info: (20260113 - Luphia) --- Direct Download ---
       if (callbacks.onProgress) callbacks.onProgress(100);
@@ -466,7 +478,7 @@ export const downloadFile = async (cid: string, callbacks: IDownloadCallbacks) =
  * Info: (20260113 - Luphia) Download file from Laria Metadata
  * Info: (20261105 - Luphia) 遺失 1-3 個分片時以 Reed-Solomon 補回資料分片
  */
-export const downloadFromMetadata = async (metadata: ILariaMetadata, callbacks: IDownloadCallbacks) => {
+export const downloadFromMetadata = async (metadata: ILariaMetadata, callbacks: IDownloadCallbacks, access: IShardAccess) => {
   try {
     const { originalFileSize, shards: shardCids, filename } = metadata;
     const totalStripes = Math.ceil(shardCids.length / TOTAL_SHARDS);
@@ -478,10 +490,15 @@ export const downloadFromMetadata = async (metadata: ILariaMetadata, callbacks: 
     let fetched = 0;
 
     for (let stripeIdx = 0; stripeIdx < totalStripes; stripeIdx++) {
-      const shards = await fetchStripe(metadata, stripeIdx, () => {
-        fetched++;
-        if (callbacks.onProgress) callbacks.onProgress((fetched / shardCids.length) * 95);
-      });
+      const shards = await fetchStripe(
+        metadata,
+        stripeIdx,
+        () => {
+          fetched++;
+          if (callbacks.onProgress) callbacks.onProgress((fetched / shardCids.length) * 95);
+        },
+        access
+      );
 
       const missing = missingIndices(shards);
       missing.forEach(index => {
@@ -540,6 +557,7 @@ export interface IRepairResult {
  */
 export const repairFile = async (
   metadata: ILariaMetadata,
+  access: IShardAccess,
   onProgress?: (percentage: number) => void
 ): Promise<IRepairResult> => {
   if (!isParityProtected(metadata)) {
@@ -551,7 +569,7 @@ export const repairFile = async (
   const repaired: IMissingShard[] = [];
 
   for (let stripeIdx = 0; stripeIdx < totalStripes; stripeIdx++) {
-    const shards = await fetchStripe(metadata, stripeIdx, () => undefined);
+    const shards = await fetchStripe(metadata, stripeIdx, () => undefined, access);
     const missing = missingIndices(shards);
 
     if (missing.length > PARITY_SHARDS) {

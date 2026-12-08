@@ -155,7 +155,7 @@ export default function AccessKeysPage() {
           <CopyField label="S3 endpoint" value={s3Endpoint} />
           <CopyField label="MCP server" value={mcpUrl} />
           <p className="text-xs leading-5 text-slate-400 sm:col-span-2">
-            Bucket = 6-digit room number, key = file path. Use path-style addressing and any region (for example us-east-1). Password-protected rooms need the
+            Bucket = 6-digit room number (or a 16-character service room ID, see Usage), key = file path. Use path-style addressing and any region (for example us-east-1). Password-protected rooms need the
             <code className="mx-1 rounded bg-slate-800 px-1 font-mono">x-room-password</code>header unless you own them.
           </p>
         </section>

@@ -7,6 +7,8 @@ import {
   isRoomOwner,
   isValidNewPassword,
   MIN_PASSWORD_LENGTH,
+  isServiceRoom,
+  isStoredRoomId,
   isValidRoomId,
   readRoomConfig,
   uploaderIdFor,
@@ -154,6 +156,32 @@ async function pruneEmptyDirs(base: string, file: string) {
 async function writeMetadataFile(target: string, data: unknown) {
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(target, JSON.stringify(data, null, 2));
+  invalidateRoomFiles();
+}
+
+/**
+ * Info: (20261208 - Luphia)
+ * 檔案清單快取 (分片下載的權限檢查用：每個檔案有很多分片，不能每個分片都重新掃描房間)
+ * - 任何 metadata 寫入或刪除時整個清空；另有 30 秒上限
+ * - 掛在 globalThis：S3 (Pages Router) 與其他 API 路由是分開打包的模組，需共用同一份才能互相清除
+ * - 找不到時呼叫端應以 fresh 重新讀取一次再判斷 (其他程序寫入時不會清除這份快取)
+ */
+const FILES_CACHE_TTL_MS = 30 * 1000;
+const globalForFiles = globalThis as unknown as { dropHereRoomFiles?: Map<string, { at: number; files: Promise<TFileMetadata[]> }> };
+const filesCache = (globalForFiles.dropHereRoomFiles ??= new Map());
+
+export function invalidateRoomFiles() {
+  filesCache.clear();
+}
+
+export function cachedRoomFiles(roomPath: string, fresh = false): Promise<TFileMetadata[]> {
+  const now = Date.now();
+  const hit = filesCache.get(roomPath);
+  if (!fresh && hit && now - hit.at < FILES_CACHE_TTL_MS) return hit.files;
+  const files = listRoomFiles(roomPath);
+  filesCache.set(roomPath, { at: now, files });
+  if (filesCache.size > 500) filesCache.delete(filesCache.keys().next().value as string);
+  return files;
 }
 
 async function exists(target: string): Promise<boolean> {
@@ -646,6 +674,7 @@ export async function deleteFile(
   const undoUntil = Date.now() + DELETE_UNDO_MS;
   await writeMetadataFile(trashPathOf(roomPath, filename), { ...metadata, deletedAt: Date.now(), undoUntil });
   await fs.rm(source, { force: true });
+  invalidateRoomFiles();
   await pruneEmptyDirs(roomPath, source);
   announceFileRemoved(roomId, filename);
   notifyDocChangedElsewhere(roomId, filename);
@@ -716,6 +745,21 @@ async function finalizeDelete(roomPath: string, filename: string) {
   await releaseShards(shards);
 }
 
+// Info: (20261208 - Luphia) 房間內 (含待刪除區) 所有檔案引用的分片
+export async function roomShardCids(roomPath: string): Promise<string[]> {
+  const cids = new Set<string>();
+  const files = [...(await walkMetadataFiles(roomPath)), ...(await walkMetadataFiles(path.join(roomPath, TRASH_DIR), false))];
+  for (const file of files) {
+    try {
+      const metadata = JSON.parse(await fs.readFile(file, 'utf-8'));
+      if (Array.isArray(metadata.shards)) metadata.shards.forEach((c: unknown) => typeof c === 'string' && cids.add(c));
+    } catch {
+      // Info: (20261208 - Luphia) ignore
+    }
+  }
+  return [...cids];
+}
+
 async function collectReferencedCids(): Promise<Set<string>> {
   const cids = new Set<string>();
   let rooms: string[] = [];
@@ -724,8 +768,9 @@ async function collectReferencedCids(): Promise<Set<string>> {
   } catch {
     return cids;
   }
+  // Info: (20261208 - Luphia) 必須包含服務房間：否則一般房間刪檔時會解除服務房間仍在使用的相同分片
   for (const roomId of rooms) {
-    if (!isValidRoomId(roomId)) continue;
+    if (!isStoredRoomId(roomId)) continue;
     const roomPath = roomPathOf(roomId);
     const files = [...(await walkMetadataFiles(roomPath)), ...(await walkMetadataFiles(path.join(roomPath, TRASH_DIR), false))];
     for (const file of files) {
@@ -757,7 +802,7 @@ export async function cleanupRooms() {
     return;
   }
   for (const roomId of rooms) {
-    if (!isValidRoomId(roomId)) continue;
+    if (!isStoredRoomId(roomId)) continue;
     const roomPath = roomPathOf(roomId);
     try {
       const config = await readRoomConfig(roomPath);
@@ -780,6 +825,8 @@ export async function cleanupRooms() {
           // Info: (20261106 - Luphia) ignore
         }
       }
+      // Info: (20261208 - Luphia) 服務房間沒有期限，沒有檔案也保留，直到房主刪除
+      if (isServiceRoom(config)) continue;
       const files = await listRoomFiles(roomPath);
       const created = config.createdAt ?? (await fs.stat(roomPath)).mtimeMs;
       if (files.length === 0 && onlineCount(roomId) === 0 && now - created > EMPTY_ROOM_TTL_MS) {
@@ -811,7 +858,7 @@ export async function mergeMemberIntoAccount(keyHash: string, accountHash: strin
     return { rooms, files };
   }
   for (const roomId of roomIds) {
-    if (!isValidRoomId(roomId)) continue;
+    if (!isStoredRoomId(roomId)) continue;
     const roomPath = roomPathOf(roomId);
     try {
       const config = await readRoomConfig(roomPath);

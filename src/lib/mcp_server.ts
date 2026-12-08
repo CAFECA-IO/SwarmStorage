@@ -2,7 +2,9 @@ import type { NextRequest } from 'next/server';
 import { name as packageName, version as packageVersion } from '@/package';
 import { resolveAccessKey, resolveBearerToken, type IAccessKeyRecord } from '@/lib/access_keys';
 import { createRoom, getRoomSettings, isValidFilename, listRooms, RETENTION_MINUTES } from '@/lib/room_store';
-import { clientIdFrom, isValidRoomId } from '@/lib/room_access';
+import { clientIdFrom, isServiceRoom, isServiceRoomId, isValidRoomId } from '@/lib/room_access';
+import { createServiceRoom, deleteServiceRoom, getOwnedServiceRoom, listServiceRooms, serviceQuotaBytes, serviceUsedBytes, updateServiceRoom } from '@/lib/service_rooms';
+import { isAccountMember } from '@/lib/accounts';
 import { capacityBytes, usedBytesOf } from '@/lib/room_paid';
 import {
   bytesIterable,
@@ -25,6 +27,7 @@ import { MAX_PRESIGN_SECONDS, presignUrl, uriEncode } from '@/lib/s3_sigv4';
  * - 驗證：Authorization: Bearer <Access Key ID>.<Secret> (網站的 API keys 頁面建立，與 S3 金鑰相同)；
  *   未帶 token 視為匿名，只能讀取公開、無密碼的房間
  * - 工具：list_rooms、create_room、get_room、list_files、read_file、write_file、delete_file、get_file_url
+ * Info: (20261208 - Luphia) 服務房間：create_service_room、share_room、delete_room (只限 CAFECA 帳戶的金鑰)
  * - 大檔案以 get_file_url 取得 S3 預先簽章網址直接上傳或下載，不經過 MCP 訊息
  */
 
@@ -60,7 +63,9 @@ interface IToolResult {
 
 class ToolError extends Error {}
 
-const roomProp = { type: 'string', pattern: '^\\d{6}$', description: '6-digit room number' };
+const roomProp = { type: 'string', pattern: '^(\\d{6}|[0-9a-f]{16})$', description: '6-digit room number, or 16-character service room ID' };
+const serviceRoomProp = { type: 'string', pattern: '^[0-9a-f]{16}$', description: '16-character service room ID' };
+const accountsProp = { type: 'array', items: { type: 'string' }, maxItems: 50, description: 'CAFECA accounts: 0x account addresses, or @handles of people who have signed in to DropHere' };
 const passwordProp = { type: 'string', description: 'Room password, if the room has one and you are not its owner' };
 const pathProp = { type: 'string', description: 'File path inside the room, folders separated by / (for example docs/report.md)' };
 
@@ -68,7 +73,7 @@ export const TOOLS = [
   {
     name: 'list_rooms',
     title: 'List rooms',
-    description: 'List the rooms you own and the public rooms on this DropHere server.',
+    description: 'List the rooms you own and the public rooms on this DropHere server, plus your service rooms and service rooms shared with you.',
     inputSchema: { type: 'object', properties: { mine: { type: 'boolean', description: 'Only rooms you own' } } },
     annotations: { readOnlyHint: true },
   },
@@ -87,6 +92,33 @@ export const TOOLS = [
         password: { type: 'string', minLength: 6, maxLength: 128, description: 'Optional room password (6 to 128 characters)' },
       },
     },
+  },
+  {
+    name: 'create_service_room',
+    title: 'Create a service room',
+    description:
+      'Create a service room for an external service: no expiry, not shown on the website, only you can write and only accounts you share it with can read. ' +
+      'Storage counts against your account quota for all service rooms. Needs an access key of a CAFECA account.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', pattern: '^[0-9a-f]{16}$', description: 'Room ID (16 hexadecimal characters, also the S3 bucket name). Random when omitted' },
+        name: { type: 'string', description: 'Label for the room (up to 60 characters)' },
+      },
+    },
+  },
+  {
+    name: 'share_room',
+    title: 'Share a service room for reading',
+    description: 'Let other CAFECA accounts read one of your service rooms (with their own access keys), or stop sharing. Returns the current list.',
+    inputSchema: { type: 'object', properties: { room: serviceRoomProp, add: accountsProp, remove: accountsProp }, required: ['room'] },
+  },
+  {
+    name: 'delete_room',
+    title: 'Delete a service room',
+    description: 'Permanently delete one of your service rooms and every file in it. This cannot be undone. Rooms with 6-digit numbers cannot be deleted; they expire.',
+    inputSchema: { type: 'object', properties: { room: serviceRoomProp }, required: ['room'] },
+    annotations: { destructiveHint: true },
   },
   {
     name: 'get_room',
@@ -165,7 +197,7 @@ const str = (value: unknown, field: string, required = true): string => {
 
 const roomArg = (args: Record<string, unknown>) => {
   const room = str(args.room, 'room');
-  if (!isValidRoomId(room)) throw new ToolError('room must be a 6-digit room number');
+  if (!isValidRoomId(room) && !isServiceRoomId(room)) throw new ToolError('room must be a 6-digit room number or a 16-character service room ID');
   return room;
 };
 
@@ -186,6 +218,20 @@ async function room(ctx: IToolContext, args: Record<string, unknown>): Promise<I
 const requireKey = (ctx: IToolContext): IAccessKeyRecord => {
   if (!ctx.key) throw new ToolError('This tool needs an access key. Create one on the API keys page and send it as "Authorization: Bearer <token>".');
   return ctx.key;
+};
+
+const requireAccountKey = async (ctx: IToolContext): Promise<IAccessKeyRecord> => {
+  const key = requireKey(ctx);
+  if (!(await isAccountMember(key.memberHash))) {
+    throw new ToolError('Service rooms need an access key of a CAFECA account. Sign in with CAFECA on the website, then create a key on the API keys page.');
+  }
+  return key;
+};
+
+const serviceRoomArg = (args: Record<string, unknown>) => {
+  const room = str(args.room, 'room');
+  if (!isServiceRoomId(room)) throw new ToolError('room must be a 16-character service room ID');
+  return room;
 };
 
 const s3Endpoint = (ctx: IToolContext) => (process.env.S3_PUBLIC_ENDPOINT?.trim().replace(/\/+$/, '') || `${ctx.origin}/s3`);
@@ -213,7 +259,20 @@ async function runTool(name: string, args: Record<string, unknown>, ctx: IToolCo
   switch (name) {
     case 'list_rooms': {
       const rooms = (await listRooms(memberHash, [])).filter(r => !args.mine || r.isOwner);
+      const service = await listServiceRooms(memberHash);
+      const serviceRooms = [...service.owned, ...(args.mine ? [] : service.shared)].map(r => ({
+        room: r.id,
+        name: r.name,
+        service: true,
+        owner: r.owner,
+        sharedBy: r.owner ? null : r.ownerName,
+        fileCount: r.fileCount,
+        totalBytes: r.usedBytes,
+        expiresAt: null,
+        s3: `${s3Endpoint(ctx)}/${r.id}`,
+      }));
       return result({
+        serviceRooms,
         rooms: rooms.map(r => ({
           room: r.roomNumber,
           name: r.name,
@@ -242,8 +301,47 @@ async function runTool(name: string, args: Record<string, unknown>, ctx: IToolCo
       if ('error' in created) throw new ToolError(created.error);
       return result({ room: created.roomNumber, bucket: created.roomNumber, url: `${ctx.origin}/room/${created.roomNumber}`, s3: `${s3Endpoint(ctx)}/${created.roomNumber}` });
     }
+    case 'create_service_room': {
+      const key = await requireAccountKey(ctx);
+      const created = await createServiceRoom({ ownerHash: key.memberHash, ownerName: key.handle, name: args.name, id: args.id });
+      if ('error' in created) throw new ToolError(created.error);
+      return result({ room: created.id, bucket: created.id, s3: `${s3Endpoint(ctx)}/${created.id}`, expiresAt: null });
+    }
+    case 'share_room': {
+      const key = await requireAccountKey(ctx);
+      const updated = await updateServiceRoom(serviceRoomArg(args), key.memberHash, { addReaders: args.add, removeReaders: args.remove });
+      if ('error' in updated) throw new ToolError(updated.error);
+      return result({ room: updated.id, readers: (updated.readers ?? []).map(r => ({ account: r.account, handle: r.handle, addedAt: iso(r.addedAt) })) });
+    }
+    case 'delete_room': {
+      const key = requireKey(ctx);
+      const id = serviceRoomArg(args);
+      const deleted = await deleteServiceRoom(id, key.memberHash);
+      if ('error' in deleted) throw new ToolError(deleted.error);
+      return result({ room: id, deleted: true, files: deleted.files });
+    }
     case 'get_room': {
       const r = await room(ctx, args);
+      if (isServiceRoom(r.config)) {
+        const files = await listObjects(r);
+        const mine = r.isOwner && memberHash ? await getOwnedServiceRoom(r.roomId, memberHash) : null;
+        const account = r.isOwner ? await serviceUsedBytes(r.config.ownerHash ?? '') : null;
+        return result({
+          room: r.roomId,
+          name: r.config.name?.trim() || r.roomId,
+          service: true,
+          owner: r.isOwner,
+          sharedBy: r.isOwner ? null : (r.config.ownerName ?? null),
+          canUpload: r.isOwner,
+          expiresAt: null,
+          fileCount: files.length,
+          usedBytes: usedBytesOf(files),
+          accountUsedBytes: account?.usedBytes ?? null,
+          accountQuotaBytes: r.isOwner ? serviceQuotaBytes() : null,
+          readers: mine ? (mine.readers ?? []).map(x => ({ account: x.account, handle: x.handle, addedAt: iso(x.addedAt) })) : null,
+          s3: `${s3Endpoint(ctx)}/${r.roomId}`,
+        });
+      }
       const settings = getRoomSettings(r.roomId, r.config, memberHash);
       const files = await listObjects(r);
       return result({
@@ -376,7 +474,9 @@ const rpcResult = (id: IJsonRpcMessage['id'], value: unknown) => ({ jsonrpc: '2.
 const INSTRUCTIONS =
   'DropHere stores files in rooms. A room is identified by its 6-digit room number, which is also its S3 bucket name. ' +
   'Use list_rooms or create_room to find a room, list_files and read_file to read, write_file and delete_file to change files, ' +
-  'and get_file_url for large files. Rooms expire; get_room shows when.';
+  'and get_file_url for large files. Rooms expire; get_room shows when. ' +
+  'For storage used by a service or app, create_service_room makes a room with a 16-character ID that never expires and is private to your account; ' +
+  'share it for reading with share_room and remove it with delete_room.';
 
 async function handleMessage(message: IJsonRpcMessage, ctx: IToolContext): Promise<object | null> {
   if (!message || typeof message !== 'object' || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {

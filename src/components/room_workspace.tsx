@@ -478,11 +478,11 @@ export default function RoomWorkspace({ roomId, initialPassword, initialFile, in
           setLoads(prev => ({ ...prev, [name]: { status: 'error', progress: 0, error } }));
           reject(new Error(error));
         },
-      });
+      }, { roomId, password: chatPasswordRef.current });
     });
     blobPromises.current.set(name, promise);
     return promise;
-  }, []);
+  }, [roomId]);
 
   const openFile = useCallback(
     (name: string) => {
@@ -672,7 +672,7 @@ export default function RoomWorkspace({ roomId, initialPassword, initialFile, in
     if (!meta) return;
     setRepairs(prev => ({ ...prev, [name]: { status: 'running', progress: 0 } }));
     try {
-      const result = await repairFile(meta, progress =>
+      const result = await repairFile(meta, { roomId, password: chatPassword }, progress =>
         setRepairs(prev => ({ ...prev, [name]: { status: 'running', progress } }))
       );
       if (result.repaired.length > 0) {
@@ -809,7 +809,7 @@ export default function RoomWorkspace({ roomId, initialPassword, initialFile, in
     const inside = filesUnder(filesRef.current, path);
     setZipJob({ name: zipName, done: 0, total: inside.length });
     try {
-      const result = await downloadFolderZip(path, inside, target, progress => setZipJob({ name: zipName, done: progress.done, total: progress.total }));
+      const result = await downloadFolderZip(path, inside, { roomId, password: chatPassword }, target, progress => setZipJob({ name: zipName, done: progress.done, total: progress.total }));
       if (result.blob) saveBlob(result.blob, zipName);
       const notes = [
         result.skipped ? `${result.skipped} view-only ${result.skipped === 1 ? 'file was' : 'files were'} left out` : '',

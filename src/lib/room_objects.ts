@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
-import { canUpload, checkRoomAccess, uploaderIdFor, type IRoomConfig } from '@/lib/room_access';
+import { canUpload, checkRoomAccess, isServiceRoom, uploaderIdFor, type IRoomConfig } from '@/lib/room_access';
+import { serviceQuotaBytes, serviceUsedBytes } from '@/lib/service_rooms';
 import {
   commitObjectMetadata,
   deleteFile,
@@ -70,7 +71,7 @@ export async function openRoom(
   uploaderName: string | null = null,
   client: string | null = null
 ): Promise<{ ok: true; ctx: IRoomContext } | IObjectError> {
-  const access = await checkRoomAccess(roomId, password, memberHash, client);
+  const access = await checkRoomAccess(roomId, password, memberHash, client, { allowService: true });
   if (!access.ok) {
     if (access.code === ApiCode.RATE_LIMIT) return fail('SlowDown', access.message);
     if (access.code === ApiCode.UNAUTHORIZED) {
@@ -330,7 +331,17 @@ export async function checkWrite(ctx: IRoomContext, key: string, size: number): 
   } else if (!canUpload(ctx.config, ctx.memberHash)) {
     return fail('AccessDenied', 'Only the room owner can upload to this room');
   }
-  const used = usedBytesOf(await listRoomFiles(ctx.roomPath)) - (existing ? Number(existing.originalFileSize) || 0 : 0);
+  const replacing = existing ? Number(existing.originalFileSize) || 0 : 0;
+  // Info: (20261208 - Luphia) 服務房間：容量以帳戶計算 (所有服務房間合計)
+  if (isServiceRoom(ctx.config)) {
+    const used = (await serviceUsedBytes(ctx.config.ownerHash ?? '')).usedBytes - replacing;
+    const quota = serviceQuotaBytes();
+    if (used + size > quota) {
+      return fail('QuotaExceeded', `Your service storage is full (${(used / GB).toFixed(1)} GB of ${(quota / GB).toFixed(1)} GB used across all service rooms). Delete files or rooms to free space; see the Usage page.`);
+    }
+    return { ok: true, existing };
+  }
+  const used = usedBytesOf(await listRoomFiles(ctx.roomPath)) - replacing;
   const capacity = capacityBytes(ctx.config);
   if (used + size > capacity) {
     return fail('QuotaExceeded', `This room is full (${(used / GB).toFixed(1)} GB of ${(capacity / GB).toFixed(1)} GB used). Extend the room on the website for more space.`);

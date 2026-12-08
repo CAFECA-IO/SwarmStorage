@@ -38,6 +38,18 @@ export interface IRoomConfig {
   plan?: { capacityGb: number; until: number };
   // Info: (20261120 - Luphia) 付費進房 (房主設定)
   paid?: IRoomPaidConfig;
+  // Info: (20261208 - Luphia) 服務房間 (8 bytes hex 房號)：給外部服務用，沒有期限、不在網頁顯示、只有房主與授權的帳戶可讀
+  kind?: 'service';
+  readers?: IRoomReader[];
+  // Info: (20261208 - Luphia) 服務房間建立者的 CAFECA 代稱 (授權對象看得到是誰分享的)
+  ownerName?: string | null;
+}
+
+// Info: (20261208 - Luphia) 服務房間授權讀取的 CAFECA 帳戶
+export interface IRoomReader {
+  account: string;
+  handle: string | null;
+  addedAt: number;
 }
 
 export interface IRoomPaidConfig {
@@ -60,7 +72,13 @@ export type TRoomAccessResult =
   | { ok: true; roomPath: string; config: IRoomConfig; expiresAt: number | null; isOwner: boolean }
   | { ok: false; code: ApiCode; message: string };
 
+// Info: (20261106 - Luphia) 一般房間 (6 位數)；網頁的路由只接受這種房號
 export const isValidRoomId = (roomId: string): boolean => /^\d{6}$/.test(roomId);
+// Info: (20261208 - Luphia) 服務房間 (8 bytes hex，16 字元小寫)：只有 S3 / MCP / 帳戶 API 與伺服器內部會用到
+export const isServiceRoomId = (roomId: string): boolean => /^[0-9a-f]{16}$/.test(roomId);
+// Info: (20261208 - Luphia) 房間目錄 (掃描、清理、分片引用) 包含兩種房間
+export const isStoredRoomId = (roomId: string): boolean => isValidRoomId(roomId) || isServiceRoomId(roomId);
+export const isServiceRoom = (config: IRoomConfig): boolean => config.kind === 'service';
 
 /**
  * Info: (20261106 - Luphia)
@@ -87,6 +105,13 @@ export const isRoomOwner = (config: IRoomConfig, memberHash: string | null): boo
 
 export const canUpload = (config: IRoomConfig, memberHash: string | null): boolean =>
   config.uploadPolicy !== 'owner' || isRoomOwner(config, memberHash);
+
+// Info: (20261208 - Luphia) 服務房間的讀取權：房主或授權的帳戶；一般房間不限
+export const isRoomReader = (config: IRoomConfig, memberHash: string | null): boolean =>
+  !!memberHash && (config.readers ?? []).some(r => accountMemberHash(r.account) === memberHash);
+
+export const canReadRoom = (config: IRoomConfig, memberHash: string | null): boolean =>
+  !isServiceRoom(config) || isRoomOwner(config, memberHash) || isRoomReader(config, memberHash);
 
 /**
  * Info: (20261203 - Luphia)
@@ -244,9 +269,12 @@ export async function checkRoomAccess(
   roomId: string,
   password: string | null,
   memberHash: string | null = null,
-  client: string | null = null
+  client: string | null = null,
+  options: { allowService?: boolean } = {}
 ): Promise<TRoomAccessResult> {
-  if (!isValidRoomId(roomId)) {
+  // Info: (20261208 - Luphia) 服務房間只有指定 allowService 的呼叫端 (S3 / MCP / 分片下載) 可以開啟
+  const service = isServiceRoomId(roomId);
+  if (!isValidRoomId(roomId) && !(service && options.allowService)) {
     return { ok: false, code: ApiCode.VALIDATION_ERROR, message: 'Invalid room number' };
   }
   const roomPath = path.join(ROOM_BASE_DIR, roomId);
@@ -257,6 +285,10 @@ export async function checkRoomAccess(
   }
 
   const config = await readRoomConfig(roomPath);
+  // Info: (20261208 - Luphia) 沒有讀取權時與房間不存在相同，不洩漏房號是否被使用
+  if (service !== isServiceRoom(config) || !canReadRoom(config, memberHash)) {
+    return { ok: false, code: ApiCode.NOT_FOUND, message: 'Room not found' };
+  }
   const expiresAt = typeof config.expiration?.expiresAt === 'number' ? config.expiration.expiresAt : null;
   if (expiresAt !== null && Date.now() > expiresAt) {
     return { ok: false, code: ApiCode.NOT_FOUND, message: 'Room expired' };

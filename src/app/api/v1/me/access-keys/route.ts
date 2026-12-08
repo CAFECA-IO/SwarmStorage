@@ -4,6 +4,7 @@ import { ApiCode } from '@/lib/status';
 import { memberHashFromRequest } from '@/lib/room_access';
 import { sessionFromHeaders } from '@/lib/auth_session';
 import { createAccessKey, listAccessKeys } from '@/lib/access_keys';
+import { rememberAccount } from '@/lib/accounts';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,6 +15,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
   const memberHash = memberHashFromRequest(request.headers);
   if (!memberHash) return jsonFail(ApiCode.UNAUTHORIZED, 'Missing member key');
+  await rememberAccount(sessionFromHeaders(request.headers));
   return jsonOk({ keys: await listAccessKeys(memberHash) }, 'OK', { headers: { 'Cache-Control': 'no-store' } });
 }
 
@@ -31,7 +33,9 @@ export async function POST(request: NextRequest) {
     } catch {
       body = {};
     }
-    const handle = sessionFromHeaders(request.headers)?.handle ?? null;
+    const session = sessionFromHeaders(request.headers);
+    await rememberAccount(session);
+    const handle = session?.handle ?? null;
     const created = await createAccessKey(memberHash, body.name, handle);
     if ('error' in created) return jsonFail(ApiCode.VALIDATION_ERROR, created.error);
     return jsonOk(created, 'Access key created', { headers: { 'Cache-Control': 'no-store' } });

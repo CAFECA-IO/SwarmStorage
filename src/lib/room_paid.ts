@@ -53,7 +53,9 @@ async function writeJson(file: string, data: unknown) {
 }
 
 // Info: (20261120 - Luphia) 同一房間的設定與名單依序寫入 (付款與房主操作可能同時發生)
-const locks = new Map<string, Promise<unknown>>();
+// Info: (20261208 - Luphia) 掛在 globalThis：S3 (Pages Router) 與其他 API 路由分開打包，需共用同一份鎖
+const globalForLocks = globalThis as unknown as { dropHereRoomLocks?: Map<string, Promise<unknown>> };
+const locks = (globalForLocks.dropHereRoomLocks ??= new Map<string, Promise<unknown>>());
 export function withRoomLock<T>(roomId: string, task: () => Promise<T>): Promise<T> {
   const previous = locks.get(roomId) ?? Promise.resolve();
   const next = previous.then(task, task);

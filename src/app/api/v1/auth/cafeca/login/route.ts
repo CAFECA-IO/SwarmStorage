@@ -6,6 +6,7 @@ import { isSecureRequest } from '@/lib/auth_http';
 import { LOGIN_COOKIE, expectedDomain, getCafecaConfig, takeNonce, verifyCafecaLogin } from '@/lib/cafeca_login';
 import { hashMemberKey } from '@/lib/room_access';
 import { mergeMemberIntoAccount } from '@/lib/room_store';
+import { rememberAccount } from '@/lib/accounts';
 import type { SignInResponse } from '@/lib/cafeca/verify';
 
 export const dynamic = 'force-dynamic';
@@ -41,6 +42,8 @@ export async function POST(request: NextRequest) {
     return jsonFail(ApiCode.UNAUTHORIZED, 'Sign-in could not be verified. Please try again.');
   }
 
+  // Info: (20261208 - Luphia) 記錄帳戶 (服務房間：判斷金鑰是否屬於 CAFECA 帳戶、以 @代稱 授權)
+  await rememberAccount({ account: user.account, handle: user.handle });
   const keyHash = hashMemberKey(request.headers.get('x-member-key'));
   const merged = keyHash ? await mergeMemberIntoAccount(keyHash, accountMemberHash(user.account), user.handle) : { rooms: 0, files: 0 };
 
