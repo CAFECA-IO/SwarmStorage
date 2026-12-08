@@ -157,6 +157,8 @@ npm run dev
 
 ## Sign in with CAFECA
 
+> Full guide with diagrams, in Traditional Chinese — CAFECA sign-in and CAFECA Room (private, non-expiring rooms for external services): [CAFECA.md](CAFECA.md)
+
 Sign-in is optional: without it DropHere works anonymously with a per-browser identity. Signing in with [CAFECA](https://github.com/CAFECA-IO/CAFECA) (Passkey-based digital identity) makes rooms and uploads follow the user across devices and shows their CAFECA handle in chat, calls and the uploader field. Rooms and files created anonymously in the same browser are merged into the account on first sign-in.
 
 No registration with CAFECA or API key is needed. The user signs an EIP-712 message bound to this site's origin in the CAFECA wallet; the server verifies it itself by calling the identity contract's `isValidSignature` (ERC-1271) over the public RPC, then issues an `httpOnly` session cookie (30 days). The verifier in `src/lib/cafeca/` is copied unchanged from the CAFECA repository.
