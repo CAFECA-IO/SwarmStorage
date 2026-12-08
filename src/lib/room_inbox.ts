@@ -1,0 +1,445 @@
+import { randomBytes } from 'crypto';
+import { promises as fs } from 'fs';
+import path from 'path';
+import {
+  ROOM_BASE_DIR,
+  canReadRoom,
+  isRoomOwner,
+  isRoomWriter,
+  isServiceRoom,
+  isStoredRoomId,
+  readRoomConfig,
+  uploaderIdFor,
+  type IRoomConfig,
+} from '@/lib/room_access';
+import { chatOverview, countUnread, type IStoredMessage } from '@/lib/chat_store';
+import { hasContentAccess } from '@/lib/room_paid';
+import { getCallConfig, listCallParticipants, type ICallParticipant } from '@/lib/call_service';
+import { DROPHERE_DATA_DIR } from '@/lib/server_env';
+
+/**
+ * Info: (20261208 - Luphia)
+ * 帳戶層級的房間收件匣：每個身分 (CAFECA 帳戶或瀏覽器金鑰) 所在的房間、讀到哪一則、通話狀態，並即時推送
+ * - 「我的房間」：自己建立的房間、自己的與授權給自己的 CAFECA Room、以這個身分加入過聊天的房間
+ *   (房間刪除或到期、取消授權、加入後改了密碼、付費房沒有權限時不列入)
+ * - 已讀位置存在 DROPHERE_DATA_DIR/members/<身分雜湊>.json (換裝置也同步)；只會往後移動
+ *   房間第一次出現時從當時最新的一則開始算 (之前的訊息不算未讀)；送出訊息時自動讀到自己那一則
+ * - 未讀數 = 已讀位置之後、別人送的訊息數
+ * - 通話：LiveKit webhook 更新參與者；伺服器重啟後以 LiveKit 查詢補回 (最早加入的人視為發起人)
+ * - 狀態掛在 globalThis：S3 (Pages Router) 與 App Router 路由分開打包，需共用同一份
+ */
+
+const MEMBERS_DIR = path.join(DROPHERE_DATA_DIR, 'members');
+const REFRESH_MS = 60 * 1000;
+const STREAM_TOKEN_TTL_MS = 60 * 60 * 1000;
+const CALL_QUERY_CACHE_MS = 15 * 1000;
+const PREVIEW_LENGTH = 200;
+
+interface IRoomMark {
+  lastRead: number;
+  addedAt: number;
+  // Info: (20261208 - Luphia) 加入聊天時的房間密碼雜湊；之後改了密碼就不再列入 (需重新以新密碼加入)
+  pw: string | null;
+}
+
+interface IMemberFile {
+  rooms: Record<string, IRoomMark>;
+}
+
+export interface ICallState {
+  participants: ICallParticipant[];
+  startedAt: number;
+  startedBy: { identity: string; name: string };
+  source: 'webhook' | 'query';
+  at: number;
+}
+
+export type TInboxEvent =
+  | { type: 'ready'; rooms: IRoomSummary[] }
+  | { type: 'message'; room: string; message: IStoredMessage; latestSeq: number; unread: number }
+  | { type: 'read'; room: string; lastRead: number; unread: number }
+  | { type: 'call-started'; room: string; call: ICallSummary }
+  | { type: 'call-updated'; room: string; call: ICallSummary }
+  | { type: 'call-ended'; room: string; startedAt: number; endedAt: number; startedBy: { identity: string; name: string } }
+  | { type: 'room-added'; room: IRoomSummary }
+  | { type: 'room-removed'; room: string };
+
+interface IListener {
+  memberHash: string;
+  rooms: Set<string>;
+  send: (event: TInboxEvent) => void;
+}
+
+interface IInboxState {
+  files: Map<string, Promise<IMemberFile>>;
+  writes: Map<string, Promise<unknown>>;
+  listeners: Set<IListener>;
+  calls: Map<string, ICallState>;
+  streamTokens: Map<string, { memberHash: string; expiresAt: number }>;
+}
+
+const globalForInbox = globalThis as unknown as { dropHereInbox?: IInboxState };
+const state: IInboxState = (globalForInbox.dropHereInbox ??= { files: new Map(), writes: new Map(), listeners: new Set(), calls: new Map(), streamTokens: new Map() });
+
+const isMemberHash = (hash: string) => /^[0-9a-f]{64}$/.test(hash);
+const fileOf = (hash: string) => path.join(MEMBERS_DIR, `${hash}.json`);
+
+function loadMember(hash: string): Promise<IMemberFile> {
+  let loading = state.files.get(hash);
+  if (!loading) {
+    loading = fs
+      .readFile(fileOf(hash), 'utf-8')
+      .then(raw => {
+        const parsed = JSON.parse(raw);
+        return { rooms: parsed && typeof parsed.rooms === 'object' ? parsed.rooms : {} } as IMemberFile;
+      })
+      .catch(() => ({ rooms: {} }) as IMemberFile);
+    state.files.set(hash, loading);
+  }
+  return loading;
+}
+
+function saveMember(hash: string): Promise<unknown> {
+  const task = async () => {
+    const data = await loadMember(hash);
+    await fs.mkdir(MEMBERS_DIR, { recursive: true });
+    const tmp = `${fileOf(hash)}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(data));
+    await fs.rename(tmp, fileOf(hash));
+  };
+  const next = (state.writes.get(hash) ?? Promise.resolve()).then(task, task);
+  state.writes.set(hash, next.catch(() => undefined));
+  return next;
+}
+
+// Info: (20261208 - Luphia) 房間第一次出現：已讀位置從目前最新的一則開始
+async function ensureMark(hash: string, roomId: string, pw?: string | null): Promise<IRoomMark> {
+  const data = await loadMember(hash);
+  let mark = data.rooms[roomId];
+  if (!mark) {
+    const { latestSeq } = await chatOverview(roomId);
+    mark = { lastRead: latestSeq, addedAt: Date.now(), pw: pw ?? null };
+    data.rooms[roomId] = mark;
+    await saveMember(hash);
+  } else if (pw !== undefined && mark.pw !== pw) {
+    mark.pw = pw;
+    await saveMember(hash);
+  }
+  return mark;
+}
+
+async function dropMark(hash: string, roomId: string) {
+  const data = await loadMember(hash);
+  if (!data.rooms[roomId]) return;
+  delete data.rooms[roomId];
+  await saveMember(hash);
+}
+
+interface IInboxRoom {
+  id: string;
+  config: IRoomConfig;
+  roomPath: string;
+  owner: boolean;
+}
+
+// Info: (20261208 - Luphia) 這個身分現在還能不能看這間房的聊天 (null = 不能)
+async function accessibleRoom(hash: string, roomId: string, mark: IRoomMark | undefined): Promise<IInboxRoom | null> {
+  if (!isStoredRoomId(roomId)) return null;
+  const roomPath = path.join(ROOM_BASE_DIR, roomId);
+  try {
+    await fs.access(roomPath);
+  } catch {
+    return null;
+  }
+  const config = await readRoomConfig(roomPath);
+  const expiresAt = config.expiration?.expiresAt;
+  if (typeof expiresAt === 'number' && Date.now() > expiresAt) return null;
+  const owner = isRoomOwner(config, hash);
+  if (isServiceRoom(config)) {
+    if (!canReadRoom(config, hash)) return null;
+  } else if (!owner) {
+    if (!mark) return null;
+    if (config.passwordHash && mark.pw !== config.passwordHash) return null;
+    if (!(await hasContentAccess(roomPath, config, hash))) return null;
+  }
+  return { id: roomId, config, roomPath, owner };
+}
+
+// Info: (20261208 - Luphia) 我的房間 (順便清掉已不存在或沒有權限的紀錄)
+async function roomsOf(hash: string): Promise<IInboxRoom[]> {
+  const data = await loadMember(hash);
+  let entries: string[] = [];
+  try {
+    entries = await fs.readdir(ROOM_BASE_DIR);
+  } catch {
+    entries = [];
+  }
+  const ids = new Set(Object.keys(data.rooms));
+  for (const id of entries) {
+    if (!isStoredRoomId(id) || ids.has(id)) continue;
+    const config = await readRoomConfig(path.join(ROOM_BASE_DIR, id));
+    if (isRoomOwner(config, hash) || (isServiceRoom(config) && canReadRoom(config, hash))) ids.add(id);
+  }
+  const rooms: IInboxRoom[] = [];
+  for (const id of ids) {
+    const room = await accessibleRoom(hash, id, data.rooms[id]);
+    if (room) rooms.push(room);
+    else if (data.rooms[id] && !entries.includes(id)) await dropMark(hash, id);
+  }
+  return rooms;
+}
+
+export interface ICallSummary {
+  active: boolean;
+  participants: number;
+  startedAt: number | null;
+  startedBy: { identity: string; name: string; me: boolean } | null;
+  // Info: (20261208 - Luphia) 我是否已在通話中 (以房內固定代號比對)
+  joined: boolean;
+}
+
+export interface IRoomSummary {
+  room: string;
+  type: 'room' | 'cafeca-room';
+  name: string;
+  owner: boolean;
+  access: 'owner' | 'member' | 'read' | 'write';
+  expiresAt: number | null;
+  latestSeq: number;
+  lastRead: number;
+  unread: number;
+  lastMessage: { seq: number; nickname: string; text: string; sentAt: number; location: boolean } | null;
+  call: ICallSummary | null;
+}
+
+const callSummaryOf = (call: ICallState | undefined, myIdentity: string | null): ICallSummary => {
+  if (!call || call.participants.length === 0) return { active: false, participants: 0, startedAt: null, startedBy: null, joined: false };
+  return {
+    active: true,
+    participants: call.participants.length,
+    startedAt: call.startedAt,
+    startedBy: { ...call.startedBy, me: !!myIdentity && call.startedBy.identity === myIdentity },
+    joined: !!myIdentity && call.participants.some(p => p.identity === myIdentity),
+  };
+};
+
+// Info: (20261208 - Luphia) 沒有 webhook 的狀態 (伺服器重啟、未設定 webhook)：向 LiveKit 查詢，快取 15 秒
+async function callStateOf(roomId: string): Promise<ICallState | undefined> {
+  const config = getCallConfig();
+  if (!config) return undefined;
+  const known = state.calls.get(roomId);
+  if (known && (known.source === 'webhook' || Date.now() - known.at < CALL_QUERY_CACHE_MS)) return known;
+  const participants = await listCallParticipants(config, roomId).catch(() => null);
+  if (participants) updateCallPresence(roomId, participants, 'query');
+  return state.calls.get(roomId);
+}
+
+async function summarize(hash: string, room: IInboxRoom): Promise<IRoomSummary> {
+  const mark = await ensureMark(hash, room.id);
+  const myId = uploaderIdFor(room.id, hash);
+  const { latestSeq, lastMessage } = await chatOverview(room.id);
+  const lastRead = Math.min(mark.lastRead, latestSeq);
+  const service = isServiceRoom(room.config);
+  return {
+    room: room.id,
+    type: service ? 'cafeca-room' : 'room',
+    name: room.config.name?.trim() || (service ? room.id : `Room ${room.id}`),
+    owner: room.owner,
+    access: room.owner ? 'owner' : service ? (isRoomWriter(room.config, hash) ? 'write' : 'read') : 'member',
+    expiresAt: room.config.expiration?.expiresAt ?? null,
+    latestSeq,
+    lastRead,
+    unread: await countUnread(room.id, lastRead, myId),
+    lastMessage: lastMessage
+      ? { seq: lastMessage.seq, nickname: lastMessage.nickname, text: lastMessage.text.slice(0, PREVIEW_LENGTH), sentAt: lastMessage.sentAt, location: !!lastMessage.location }
+      : null,
+    call: getCallConfig() ? callSummaryOf(await callStateOf(room.id), myId) : null,
+  };
+}
+
+const byActivity = (a: IRoomSummary, b: IRoomSummary) =>
+  Number(b.call?.active ?? false) - Number(a.call?.active ?? false) || (b.lastMessage?.sentAt ?? 0) - (a.lastMessage?.sentAt ?? 0);
+
+export async function inboxSummary(hash: string): Promise<IRoomSummary[]> {
+  if (!isMemberHash(hash)) return [];
+  const rooms = await roomsOf(hash);
+  const list: IRoomSummary[] = [];
+  for (const room of rooms) list.push(await summarize(hash, room));
+  return list.sort(byActivity);
+}
+
+// ---------------------------------------------------------------- 已讀與加入
+
+/**
+ * Info: (20261208 - Luphia)
+ * 加入聊天時記下這間房 (密碼房記下當時的密碼雜湊)，並通知這個身分的其他連線
+ */
+export async function rememberRoomJoin(hash: string | null, roomId: string, config: IRoomConfig) {
+  if (!hash || !isMemberHash(hash)) return;
+  const data = await loadMember(hash);
+  const isNew = !data.rooms[roomId];
+  await ensureMark(hash, roomId, config.passwordHash ?? null);
+  if (isNew) await refreshMember(hash);
+}
+
+/**
+ * Info: (20261208 - Luphia)
+ * 記錄讀到哪一則：只會往後移動 (多個裝置同時使用時，舊的不會蓋掉新的)，不超過最新一則
+ */
+export async function markRead(hash: string, roomId: string, seq: number): Promise<{ lastRead: number; unread: number; latestSeq: number } | null> {
+  if (!isMemberHash(hash)) return null;
+  const data = await loadMember(hash);
+  const room = await accessibleRoom(hash, roomId, data.rooms[roomId]);
+  if (!room) return null;
+  const mark = await ensureMark(hash, roomId);
+  const { latestSeq } = await chatOverview(roomId);
+  const target = Math.max(0, Math.min(Math.floor(seq), latestSeq));
+  if (target > mark.lastRead) {
+    mark.lastRead = target;
+    await saveMember(hash);
+  }
+  const lastRead = Math.min(mark.lastRead, latestSeq);
+  const unread = await countUnread(roomId, lastRead, uploaderIdFor(roomId, hash));
+  sendToMember(hash, roomId, { type: 'read', room: roomId, lastRead, unread });
+  return { lastRead, unread, latestSeq };
+}
+
+// Info: (20261208 - Luphia) 新訊息：送出者自動讀到這一則；推送給這間房的所有收件匣連線 (各自的未讀數)
+export async function onMessagePublished(roomId: string, message: IStoredMessage, senderHash: string | null) {
+  if (senderHash && isMemberHash(senderHash)) {
+    const data = await loadMember(senderHash);
+    const mark = data.rooms[roomId];
+    if (mark && message.seq > mark.lastRead) {
+      mark.lastRead = message.seq;
+      await saveMember(senderHash);
+    }
+  }
+  const targets = [...state.listeners].filter(l => l.rooms.has(roomId));
+  const unreadOf = new Map<string, number>();
+  for (const l of targets) {
+    if (!unreadOf.has(l.memberHash)) {
+      const mark = (await loadMember(l.memberHash)).rooms[roomId];
+      unreadOf.set(l.memberHash, await countUnread(roomId, mark?.lastRead ?? message.seq, uploaderIdFor(roomId, l.memberHash)));
+    }
+    l.send({ type: 'message', room: roomId, message, latestSeq: message.seq, unread: unreadOf.get(l.memberHash) ?? 0 });
+  }
+}
+
+// ---------------------------------------------------------------- 通話
+
+/**
+ * Info: (20261208 - Luphia)
+ * 更新通話參與者：0 → 有人 = 通話開始 (最早加入的人為發起人)；有人 → 0 = 結束；人數改變 = 更新
+ */
+export function updateCallPresence(roomId: string, participants: ICallParticipant[], source: 'webhook' | 'query') {
+  const prev = state.calls.get(roomId);
+  const now = Date.now();
+  if (participants.length === 0) {
+    state.calls.set(roomId, { participants: [], startedAt: 0, startedBy: { identity: '', name: '' }, source, at: now });
+    if (prev && prev.participants.length) {
+      sendToRoom(roomId, () => ({ type: 'call-ended', room: roomId, startedAt: prev.startedAt, endedAt: now, startedBy: prev.startedBy }));
+    }
+    return;
+  }
+  if (!prev || prev.participants.length === 0) {
+    const starter = [...participants].sort((a, b) => (a.joinedAt ?? now) - (b.joinedAt ?? now))[0];
+    const next: ICallState = { participants, startedAt: starter.joinedAt ?? now, startedBy: { identity: starter.identity, name: starter.name }, source, at: now };
+    state.calls.set(roomId, next);
+    sendToRoom(roomId, hash => ({ type: 'call-started', room: roomId, call: callSummaryOf(next, uploaderIdFor(roomId, hash)) }));
+    return;
+  }
+  const next: ICallState = { ...prev, participants, source, at: now };
+  state.calls.set(roomId, next);
+  const changed = prev.participants.length !== participants.length || prev.participants.some(p => !participants.some(q => q.identity === p.identity));
+  if (changed) sendToRoom(roomId, hash => ({ type: 'call-updated', room: roomId, call: callSummaryOf(next, uploaderIdFor(roomId, hash)) }));
+}
+
+// ---------------------------------------------------------------- 即時推送
+
+function sendToRoom(roomId: string, make: (memberHash: string) => TInboxEvent) {
+  state.listeners.forEach(l => {
+    if (l.rooms.has(roomId)) l.send(make(l.memberHash));
+  });
+}
+
+function sendToMember(hash: string, roomId: string, event: TInboxEvent) {
+  state.listeners.forEach(l => {
+    if (l.memberHash === hash && l.rooms.has(roomId)) l.send(event);
+  });
+}
+
+// Info: (20261208 - Luphia) 重新計算一個連線的房間：新增的送 room-added，不能再看的送 room-removed
+async function refreshListener(l: IListener) {
+  const rooms = await roomsOf(l.memberHash);
+  const next = new Set(rooms.map(r => r.id));
+  for (const id of l.rooms) {
+    if (!next.has(id)) l.send({ type: 'room-removed', room: id });
+  }
+  for (const room of rooms) {
+    if (!l.rooms.has(room.id)) l.send({ type: 'room-added', room: await summarize(l.memberHash, room) });
+  }
+  l.rooms = next;
+}
+
+// Info: (20261208 - Luphia) 這個身分的房間改變了 (加入、授權、取消授權、刪除房間)
+export async function refreshMember(hash: string) {
+  for (const l of [...state.listeners]) if (l.memberHash === hash) await refreshListener(l).catch(() => undefined);
+}
+
+export async function refreshRoomMembers(roomId: string, extraHashes: string[] = []) {
+  const hashes = new Set(extraHashes);
+  state.listeners.forEach(l => {
+    if (l.rooms.has(roomId)) hashes.add(l.memberHash);
+  });
+  for (const hash of hashes) await refreshMember(hash);
+}
+
+/**
+ * Info: (20261208 - Luphia)
+ * 開始一條收件匣連線：先送 ready (全部房間的摘要)，之後推送事件；每分鐘重新確認房間清單
+ */
+export async function openInbox(hash: string, send: (event: TInboxEvent) => void): Promise<() => void> {
+  const rooms = await roomsOf(hash);
+  const listener: IListener = { memberHash: hash, rooms: new Set(rooms.map(r => r.id)), send };
+  const summaries: IRoomSummary[] = [];
+  for (const room of rooms) summaries.push(await summarize(hash, room));
+  send({ type: 'ready', rooms: summaries.sort(byActivity) });
+  state.listeners.add(listener);
+  const timer = setInterval(() => refreshListener(listener).catch(() => undefined), REFRESH_MS);
+  return () => {
+    clearInterval(timer);
+    state.listeners.delete(listener);
+  };
+}
+
+// Info: (20261208 - Luphia) 瀏覽器的 EventSource 不能帶標頭：摘要 API 發給一小時有效的串流 token
+export function issueStreamToken(hash: string): { token: string; expiresAt: number } {
+  const now = Date.now();
+  state.streamTokens.forEach((v, k) => {
+    if (v.expiresAt <= now) state.streamTokens.delete(k);
+  });
+  const token = randomBytes(24).toString('base64url');
+  const expiresAt = now + STREAM_TOKEN_TTL_MS;
+  state.streamTokens.set(token, { memberHash: hash, expiresAt });
+  return { token, expiresAt };
+}
+
+export function resolveStreamToken(token: string | null): string | null {
+  if (!token) return null;
+  const entry = state.streamTokens.get(token);
+  if (!entry || entry.expiresAt <= Date.now()) return null;
+  return entry.memberHash;
+}
+
+// Info: (20261208 - Luphia) 以 CAFECA 登入合併身分時，瀏覽器身分的房間與已讀位置併入帳戶
+export async function mergeInbox(fromHash: string, toHash: string) {
+  if (!isMemberHash(fromHash) || !isMemberHash(toHash) || fromHash === toHash) return;
+  const from = await loadMember(fromHash);
+  if (Object.keys(from.rooms).length === 0) return;
+  const to = await loadMember(toHash);
+  for (const [roomId, mark] of Object.entries(from.rooms)) {
+    const existing = to.rooms[roomId];
+    to.rooms[roomId] = existing ? { ...existing, lastRead: Math.max(existing.lastRead, mark.lastRead), pw: existing.pw ?? mark.pw } : mark;
+  }
+  await saveMember(toHash);
+}

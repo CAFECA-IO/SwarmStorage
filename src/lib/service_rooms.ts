@@ -24,6 +24,7 @@ import { withRoomLock } from '@/lib/room_paid';
 import { GB } from '@/lib/pay_plans';
 import { accountMemberHash } from '@/lib/auth_session';
 import { resolveAccount } from '@/lib/accounts';
+import { refreshMember, refreshRoomMembers } from '@/lib/room_inbox';
 
 /**
  * Info: (20261208 - Luphia)
@@ -169,6 +170,7 @@ export async function createServiceRoom(options: { ownerHash: string; ownerName:
       readers: [],
     };
     await writeRoomConfig(roomPath, config);
+    await refreshMember(options.ownerHash).catch(() => undefined);
     return { id };
   }
   return { error: 'Failed to generate a unique room ID', code: 'invalid' };
@@ -208,6 +210,8 @@ export async function deleteServiceRoom(roomId: string, memberHash: string, requ
     // Info: (20261208 - Luphia) 目錄移除後才解除釘選，否則自己的檔案仍算在引用中
     if (cids.length) await releaseShards(cids).catch(err => console.warn('[Service Room] Release shards failed:', err instanceof Error ? err.message : err));
     console.log(`[Service Room] Deleted ${roomId} (${files.length} files)`);
+    // Info: (20261208 - Luphia) 收件匣：房間從所有人的清單移除
+    await refreshRoomMembers(roomId).catch(() => undefined);
     return { ok: true as const, files: files.length };
   });
 }
@@ -254,6 +258,9 @@ export async function updateServiceRoom(
     await writeRoomConfig(entry.roomPath, next);
     // Info: (20261208 - Luphia) 取消授權的帳戶立即離開聊天 (與通話：之後無法再取得入場憑證)
     revokeChatMembers(roomId, hash => isRoomOwner(next, hash) || isRoomReader(next, hash));
+    // Info: (20261208 - Luphia) 收件匣：新授權的帳戶加入、取消授權的帳戶移除
+    const changed = [...(entry.config.readers ?? []), ...next.readers!].map(r => accountMemberHash(r.account));
+    await refreshRoomMembers(roomId, changed).catch(() => undefined);
     const callConfig = getCallConfig();
     const removed = (entry.config.readers ?? []).filter(r => !next.readers!.some(n => n.account === r.account));
     if (callConfig) {

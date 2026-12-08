@@ -4,6 +4,7 @@ import { ApiCode } from '@/lib/status';
 import { isStoredRoomId } from '@/lib/room_access';
 import { CHAT_MAX_LENGTH, chatReadable, publish, resolveChatToken } from '@/lib/chat_hub';
 import { messagesBefore } from '@/lib/chat_store';
+import { onMessagePublished } from '@/lib/room_inbox';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,6 +32,7 @@ export async function POST(
       return jsonFail(ApiCode.VALIDATION_ERROR, 'Invalid JSON body');
     }
 
+    const sender = resolveChatToken(roomId, token)?.memberHash ?? null;
     const result = await publish(roomId, token, body?.text ?? null, body?.location);
     if (!result.ok) {
       if (result.reason === 'token') return jsonFail(ApiCode.UNAUTHORIZED, 'Invalid or expired chat token');
@@ -40,6 +42,8 @@ export async function POST(
       return jsonFail(ApiCode.VALIDATION_ERROR, `Message must be 1-${CHAT_MAX_LENGTH} characters`);
     }
 
+    // Info: (20261208 - Luphia) 收件匣：送出者讀到這一則；推送給這間房的帳戶層級連線
+    await onMessagePublished(roomId, result.message, sender).catch(err => console.warn('[Inbox] Notify failed:', err instanceof Error ? err.message : err));
     return jsonOk({ id: result.message.id, sentAt: result.message.sentAt, seq: result.message.seq, location: result.message.location ?? null });
   } catch (error) {
     // Info: (20261105 - Luphia) 只記錄錯誤類型，不記錄訊息內容

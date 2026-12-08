@@ -7,6 +7,7 @@ import { sessionFromHeaders } from '@/lib/auth_session';
 import { payConfig } from '@/lib/pay_server';
 import { SELLER_KYC } from '@/lib/room_paid';
 import { MAX_ACCESS_PRICE, MIN_ACCESS_PRICE, formatAmount } from '@/lib/pay_plans';
+import { refreshMember } from '@/lib/room_inbox';
 
 export const dynamic = 'force-dynamic';
 
@@ -68,6 +69,8 @@ export async function POST(request: NextRequest) {
     });
     if ('error' in result) return jsonFail(ApiCode.VALIDATION_ERROR, result.error);
     console.log(`[Room] Created new room: ${result.roomNumber}`);
+    // Info: (20261208 - Luphia) 收件匣：房主的連線加入這間房
+    await refreshMember(ownerHash).catch(() => undefined);
     return jsonOk(result, 'Room created successfully');
   } catch (error) {
     console.error('[Room] Error creating room:', error);

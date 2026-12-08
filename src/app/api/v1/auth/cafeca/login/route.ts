@@ -7,6 +7,7 @@ import { LOGIN_COOKIE, expectedDomain, getCafecaConfig, takeNonce, verifyCafecaL
 import { hashMemberKey } from '@/lib/room_access';
 import { mergeMemberIntoAccount } from '@/lib/room_store';
 import { rememberAccount } from '@/lib/accounts';
+import { mergeInbox } from '@/lib/room_inbox';
 import type { SignInResponse } from '@/lib/cafeca/verify';
 
 export const dynamic = 'force-dynamic';
@@ -46,6 +47,8 @@ export async function POST(request: NextRequest) {
   await rememberAccount({ account: user.account, handle: user.handle });
   const keyHash = hashMemberKey(request.headers.get('x-member-key'));
   const merged = keyHash ? await mergeMemberIntoAccount(keyHash, accountMemberHash(user.account), user.handle) : { rooms: 0, files: 0 };
+  // Info: (20261208 - Luphia) 這個瀏覽器的房間與已讀位置併入帳戶
+  if (keyHash) await mergeInbox(keyHash, accountMemberHash(user.account)).catch(() => undefined);
 
   const session = encodeSession(user.account, user.handle, user.kycLevel);
   const response = jsonOk({ account: user.account, handle: user.handle, merged }, 'Signed in', { headers: { 'Cache-Control': 'no-store' } });

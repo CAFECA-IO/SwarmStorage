@@ -29,6 +29,8 @@ export interface ICallConfig {
 export interface ICallParticipant {
   identity: string;
   name: string;
+  // Info: (20261208 - Luphia) 加入時間 (毫秒)；最早加入的人視為發起人
+  joinedAt?: number;
 }
 
 const toHttp = (url: string) => url.replace(/^ws(s?):\/\//, 'http$1://');
@@ -80,7 +82,7 @@ export const roomIdFromCallRoom = (config: ICallConfig, name: string | undefined
 export async function listCallParticipants(config: ICallConfig, roomId: string): Promise<ICallParticipant[]> {
   try {
     const list = await clientFor(config).listParticipants(callRoomName(config, roomId));
-    return list.map(p => ({ identity: p.identity, name: p.name }));
+    return list.map(p => ({ identity: p.identity, name: p.name, joinedAt: Number(p.joinedAt ?? 0) * 1000 || undefined }));
   } catch {
     // Info: (20261106 - Luphia) 房間尚未建立時 LiveKit 回傳 not found
     return [];

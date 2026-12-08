@@ -6,6 +6,7 @@ import { checkRoomAccess, clientIdFrom, memberHashFromRequest } from '@/lib/room
 import { issueChatToken, onlineCount } from '@/lib/chat_hub';
 import { sessionFromHeaders } from '@/lib/auth_session';
 import { resolveBearerToken } from '@/lib/access_keys';
+import { rememberRoomJoin } from '@/lib/room_inbox';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +38,8 @@ export async function POST(
     // Info: (20261120 - Luphia) 付費房：更新聊天推送的閘門 (重啟後第一個加入的人會建立)
     await refreshGate(roomId, access.config);
     const { token, member, expiresAt } = issueChatToken(roomId, access.expiresAt, memberHash, handle);
+    // Info: (20261208 - Luphia) 記入這個身分的房間 (收件匣：未讀數、通話與即時推送)
+    await rememberRoomJoin(memberHash, roomId, access.config).catch(err => console.warn('[Inbox] Remember join failed:', err instanceof Error ? err.message : err));
     return jsonOk({ token, ...member, expiresAt, online: onlineCount(roomId) }, 'OK', {
       headers: { 'Cache-Control': 'no-store' },
     });

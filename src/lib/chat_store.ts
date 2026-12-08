@@ -186,3 +186,24 @@ export async function readLocationImage(roomId: string, id: string): Promise<Buf
     return null;
   }
 }
+
+/**
+ * Info: (20261208 - Luphia)
+ * 帳戶層級的房間摘要 (未讀數)：最新序號、最後一則訊息、某個序號之後「別人」送的訊息數
+ * 只計算可提供的範圍 (最新 10,000 則)；需要時才讀檔
+ */
+export async function chatOverview(roomId: string): Promise<{ latestSeq: number; lastMessage: IStoredMessage | null }> {
+  const room = roomOf(roomId);
+  await room.ready;
+  return { latestSeq: room.seq, lastMessage: room.recent.length ? room.recent[room.recent.length - 1] : null };
+}
+
+export async function countUnread(roomId: string, afterSeq: number, myAuthorId: string | null): Promise<number> {
+  const room = roomOf(roomId);
+  await room.ready;
+  if (afterSeq >= room.seq) return 0;
+  const counts = (list: IStoredMessage[]) => list.filter(m => m.seq > afterSeq && visible(room, m) && (!myAuthorId || m.authorId !== myAuthorId)).length;
+  // Info: (20261208 - Luphia) 記憶體的最近 500 則已涵蓋就不讀檔
+  if (room.recent.length && room.recent[0].seq <= afterSeq + 1) return counts(room.recent);
+  return counts(await readAll(roomId));
+}
