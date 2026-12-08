@@ -5,6 +5,7 @@ import { ApiCode } from '@/lib/status';
 import { IPFS_API_URL } from '@/lib/server_env';
 import { clientIdFrom, memberHashFromRequest } from '@/lib/room_access';
 import { canReadShard } from '@/lib/shard_access';
+import { countedStream, recordTraffic } from '@/lib/traffic';
 
 
 // Info: (20251022 - Luphia) CORS 標頭
@@ -41,13 +42,8 @@ export async function GET(
       return jsonFail(ApiCode.VALIDATION_ERROR, "File ID is required", { headers: corsHeaders });
     }
     const roomId = request.nextUrl.searchParams.get('room') ?? '';
-    const allowed = await canReadShard(
-      roomId,
-      cid,
-      memberHashFromRequest(request.headers),
-      request.headers.get('x-room-password'),
-      clientIdFrom(request.headers)
-    );
+    const memberHash = memberHashFromRequest(request.headers);
+    const allowed = await canReadShard(roomId, cid, memberHash, request.headers.get('x-room-password'), clientIdFrom(request.headers));
     if (!allowed) return jsonFail(ApiCode.NOT_FOUND, 'File not found', { headers: corsHeaders });
 
     const apiUrl = `${IPFS_API_URL}/api/v0/cat?arg=${encodeURIComponent(cid)}`;
@@ -66,7 +62,10 @@ export async function GET(
       return jsonFail(ApiCode.NOT_FOUND, 'File not found', { headers: corsHeaders });
     }
 
-    const bodyStream = ipfsResponse.body;
+    // Info: (20261208 - Luphia) 傳輸量：實際送出的位元組 (請求者、房主、房間)
+    const bodyStream = ipfsResponse.body
+      ? countedStream(ipfsResponse.body, bytes => recordTraffic({ memberHash, roomId, ownerHash: allowed.ownerHash, down: bytes }))
+      : null;
 
     // Info: (20251022 - Luphia) 建立新的 Headers 物件並加入所有 CORS 標頭
     const headers = new Headers();

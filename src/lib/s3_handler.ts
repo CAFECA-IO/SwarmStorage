@@ -3,6 +3,7 @@ import { clientIdFrom, isServiceRoomId, isValidRoomId } from '@/lib/room_access'
 import { listRooms } from '@/lib/room_store';
 import { createServiceRoom, deleteServiceRoom, listServiceRooms } from '@/lib/service_rooms';
 import { isAccountMember } from '@/lib/accounts';
+import { countedStream, recordTraffic } from '@/lib/traffic';
 import {
   checkWrite,
   commitShards,
@@ -436,7 +437,10 @@ async function getObjectResponse(req: IReq, ctx: IRoomContext): Promise<Response
   if (range) extra['Content-Range'] = `bytes ${start}-${end}/${info.size}`;
   const status = range ? 206 : 200;
   if (req.method === 'HEAD') return emptyResponse(req, status, extra);
-  return new Response(readObjectStream(head.meta, start, end), { status, headers: baseHeaders(req, extra) });
+  const body = countedStream(readObjectStream(head.meta, start, end), bytes =>
+    recordTraffic({ memberHash: ctx.memberHash, roomId: ctx.roomId, ownerHash: ctx.config.ownerHash ?? null, down: bytes })
+  );
+  return new Response(body, { status, headers: baseHeaders(req, extra) });
 }
 
 function declaredLength(req: IReq, chunked: boolean): number | null {
@@ -485,6 +489,7 @@ async function putObjectResponse(request: Request, req: IReq, ctx: IRoomContext,
   try {
     const result = await putObject(ctx, req.key, size, iterable, options);
     if (!result.ok) return fromObjectError(req, result);
+    recordTraffic({ memberHash: ctx.memberHash, roomId: ctx.roomId, ownerHash: ctx.config.ownerHash ?? null, up: size });
     return emptyResponse(req, 200, { ETag: quoted(objectInfoOf(result.meta).etag) });
   } catch (err) {
     return bodyErrorResponse(req, err);
@@ -563,6 +568,7 @@ async function uploadPartResponse(request: Request, req: IReq, ctx: IRoomContext
     const part = await writePart(upload.uploadId, partNumber, iterable, size);
     if (part.size !== size) return s3Error(req, 'IncompleteBody', 'The request body is shorter than its declared length');
     if (md5 && md5 !== part.etag) return s3Error(req, 'BadDigest', 'The Content-MD5 you specified did not match what we received');
+    recordTraffic({ memberHash: ctx.memberHash, roomId: ctx.roomId, ownerHash: ctx.config.ownerHash ?? null, up: part.size });
     return emptyResponse(req, 200, { ETag: quoted(part.etag) });
   } catch (err) {
     return bodyErrorResponse(req, err);

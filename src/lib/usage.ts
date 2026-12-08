@@ -6,6 +6,13 @@ import { capacityBytes, usedBytesOf } from '@/lib/room_paid';
 import { onlineCount } from '@/lib/chat_hub';
 import { MAX_ROOM_READERS, SERVICE_ROOM_MAX, listServiceRooms, serviceQuotaBytes, type IServiceRoomSummary } from '@/lib/service_rooms';
 import { MAX_KEYS_PER_MEMBER, listAccessKeys } from '@/lib/access_keys';
+import { trafficOf } from '@/lib/traffic';
+
+export const TRAFFIC_DAYS = 30;
+export interface ITransfer {
+  up: number;
+  down: number;
+}
 
 /**
  * Info: (20261208 - Luphia)
@@ -14,6 +21,7 @@ import { MAX_KEYS_PER_MEMBER, listAccessKeys } from '@/lib/access_keys';
  * - 服務房間：帳戶合計用量 / 配額、房間數 / 上限、各房間明細、授權給自己讀取的房間
  * - 上傳到別人房間的檔案 (未到期的房間)
  * - 存取金鑰數量
+ * - 最近 30 天傳輸量：自己傳的、自己的房間被傳的 (每日)，與各房間的合計
  */
 
 // Info: (20261208 - Luphia) 用 interface 讓頁面與 API 共用
@@ -30,6 +38,7 @@ export interface IUsageRoom {
   paid: boolean;
   planUntil: number | null;
   online: number;
+  transfer: ITransfer;
 }
 
 export interface IUsageUpload {
@@ -62,6 +71,13 @@ export interface IUsageReport {
   };
   uploads: { rooms: number; fileCount: number; usedBytes: number; list: IUsageUpload[] };
   keys: { count: number; max: number };
+  traffic: {
+    days: number;
+    mine: ITransfer;
+    served: ITransfer;
+    daily: { day: string; mineUp: number; mineDown: number; servedUp: number; servedDown: number }[];
+    serviceRooms: Record<string, ITransfer>;
+  };
   serverTime: number;
 }
 
@@ -97,6 +113,7 @@ export async function usageFor(memberHash: string, signedIn: boolean): Promise<I
         paid: !!config.paid?.enabled,
         planUntil: config.plan && config.plan.until > now ? config.plan.until : null,
         online: onlineCount(roomId),
+        transfer: { up: 0, down: 0 },
       });
       continue;
     }
@@ -117,6 +134,11 @@ export async function usageFor(memberHash: string, signedIn: boolean): Promise<I
   const uploadsFiles = uploads.reduce((sum, r) => sum + r.fileCount, 0);
 
   rooms.sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity));
+
+  const mine = await trafficOf('members', [memberHash], TRAFFIC_DAYS);
+  const served = await trafficOf('owners', [memberHash], TRAFFIC_DAYS);
+  const perRoom = await trafficOf('rooms', [...rooms.map(r => r.roomNumber), ...service.owned.map(r => r.id)], TRAFFIC_DAYS);
+  rooms.forEach(r => (r.transfer = perRoom.byKey[r.roomNumber] ?? { up: 0, down: 0 }));
   uploads.sort((a, b) => b.usedBytes - a.usedBytes);
 
   return {
@@ -141,6 +163,13 @@ export async function usageFor(memberHash: string, signedIn: boolean): Promise<I
     },
     uploads: { rooms: uploads.length, fileCount: uploadsFiles, usedBytes: uploadsUsed, list: uploads },
     keys: { count: (await listAccessKeys(memberHash)).length, max: MAX_KEYS_PER_MEMBER },
+    traffic: {
+      days: TRAFFIC_DAYS,
+      mine: mine.byKey[memberHash],
+      served: served.byKey[memberHash],
+      daily: mine.daily.map((d, i) => ({ day: d.day, mineUp: d.up, mineDown: d.down, servedUp: served.daily[i].up, servedDown: served.daily[i].down })),
+      serviceRooms: Object.fromEntries(service.owned.map(r => [r.id, perRoom.byKey[r.id] ?? { up: 0, down: 0 }])),
+    },
     serverTime: now,
   };
 }

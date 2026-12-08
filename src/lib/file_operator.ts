@@ -34,6 +34,8 @@ export interface IUploadOptions {
   signal?: AbortSignal;
   // Info: (20261110 - Luphia) 續傳：已存好的分片 CID (依分片序號)，這些分片不再上傳
   storedShards?: (string | null)[];
+  // Info: (20261208 - Luphia) 上傳分片需要指定房間 (伺服器檢查上傳權限)
+  access: IShardAccess;
 }
 
 export const UPLOAD_CANCELLED = 'Upload cancelled';
@@ -172,14 +174,15 @@ export const isDownloadAllowed = (metadata: ILariaMetadata): boolean => metadata
  * Info: (20251028 - Luphia) Helper to upload a single Blob to the backend
  * Info: (20261110 - Luphia) 回報送出的位元組；停滯 (45 秒沒有進度) 或等待回應過久時中止，交由呼叫端重試
  */
-const uploadSingleFile = (file: Blob, fileName: string, signal?: AbortSignal, onSent?: (loaded: number) => void): Promise<string> => {
+const uploadSingleFile = (file: Blob, fileName: string, access: IShardAccess, signal?: AbortSignal, onSent?: (loaded: number) => void): Promise<string> => {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error(UPLOAD_CANCELLED));
     const formData = new FormData();
     formData.append('file', file, fileName);
 
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/v1/file', true);
+    xhr.open('POST', `/api/v1/file?room=${encodeURIComponent(access.roomId)}`, true);
+    Object.entries(memberHeaders({}, access.password)).forEach(([name, value]) => xhr.setRequestHeader(name, value));
 
     let lastActivity = Date.now();
     let bodySent = false;
@@ -240,6 +243,7 @@ const uploadSingleFile = (file: Blob, fileName: string, signal?: AbortSignal, on
 const uploadShard = async (
   blob: Blob,
   fileName: string,
+  access: IShardAccess,
   signal: AbortSignal | undefined,
   onSent: (loaded: number) => void,
   onRetry?: (attempt: number, reason: string) => void
@@ -247,7 +251,7 @@ const uploadShard = async (
   for (let attempt = 0; ; attempt++) {
     await acquireShardSlot(signal);
     try {
-      return await uploadSingleFile(blob, fileName, signal, onSent);
+      return await uploadSingleFile(blob, fileName, access, signal, onSent);
     } catch (err) {
       const retryable = err instanceof UploadError && err.retryable;
       if (!retryable || attempt >= RETRY_DELAYS_MS.length) throw err;
@@ -328,7 +332,7 @@ export const shardCountFor = (size: number): number => Math.ceil(size / (shardSi
  * Info: (20251028 - Luphia) Core Upload Function using Laria split logic
  * Info: (20261110 - Luphia) 分片排隊上傳 (每個分頁最多 4 個同時)、失敗自動重試、可從已存好的分片續傳
  */
-export const uploadFile = async (file: File, callbacks: IUploadCallbacks, options: IUploadOptions = {}) => {
+export const uploadFile = async (file: File, callbacks: IUploadCallbacks, options: IUploadOptions) => {
   try {
     const originalFileSize = file.size;
     const shardSize = shardSizeFor(originalFileSize);
@@ -375,6 +379,7 @@ export const uploadFile = async (file: File, callbacks: IUploadCallbacks, option
           const cid = await uploadShard(
             shardBlob,
             `${file.name}.part${position}`,
+            options.access,
             signal,
             loaded => {
               sent[position] = Math.min(loaded, shardSize);
@@ -408,11 +413,9 @@ export const uploadFile = async (file: File, callbacks: IUploadCallbacks, option
       uploadedAt: Date.now(),
     };
 
-    const metadataBlob = new Blob([JSON.stringify(metadata)], { type: 'application/json' });
-    const metadataCid = await uploadShard(metadataBlob, `${file.name}.meta.json`, signal, () => undefined, callbacks.onRetry);
-
+    // Info: (20261208 - Luphia) metadata 存在房間 (伺服器)，不再另存一份到 IPFS (那份沒有被引用，也不會被解除釘選)
     if (callbacks.onProgress) callbacks.onProgress(100);
-    if (callbacks.onSuccess) callbacks.onSuccess(metadataCid, metadata);
+    if (callbacks.onSuccess) callbacks.onSuccess('', metadata);
   } catch (err) {
     if (callbacks.onError) {
       callbacks.onError(err instanceof Error ? err.message : 'Unknown error', err instanceof UploadError && err.retryable);
@@ -582,7 +585,7 @@ export const repairFile = async (
         missing.map(async index => {
           const position = stripeIdx * TOTAL_SHARDS + index;
           const blob = new Blob([rebuilt[index] as unknown as BlobPart]);
-          shardCids[position] = await uploadSingleFile(blob, `${metadata.filename}.part${position}`);
+          shardCids[position] = await uploadSingleFile(blob, `${metadata.filename}.part${position}`, access);
           repaired.push({ stripe: stripeIdx, index });
         })
       );

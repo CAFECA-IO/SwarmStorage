@@ -5,6 +5,7 @@ import { createRoom, getRoomSettings, isValidFilename, listRooms, RETENTION_MINU
 import { clientIdFrom, isServiceRoom, isServiceRoomId, isValidRoomId } from '@/lib/room_access';
 import { createServiceRoom, deleteServiceRoom, getOwnedServiceRoom, listServiceRooms, serviceQuotaBytes, serviceUsedBytes, updateServiceRoom } from '@/lib/service_rooms';
 import { isAccountMember } from '@/lib/accounts';
+import { recordTraffic } from '@/lib/traffic';
 import { capacityBytes, usedBytesOf } from '@/lib/room_paid';
 import {
   bytesIterable,
@@ -397,6 +398,7 @@ async function runTool(name: string, args: Record<string, unknown>, ctx: IToolCo
         throw new ToolError(`The file is ${info.size} bytes; read_file returns up to ${READ_LIMIT} bytes. Use get_file_url to download it.`);
       }
       const bytes = await readObjectBytes(meta);
+      recordTraffic({ memberHash, roomId: r.roomId, ownerHash: r.config.ownerHash ?? null, down: bytes.length });
       const summary = { room: r.roomId, path, size: info.size, contentType: info.contentType, lastModified: iso(info.lastModified) };
       const uri = `${s3Endpoint(ctx)}/${r.roomId}/${uriEncode(path, true)}`;
       const text = asText(bytes, info.contentType);
@@ -418,6 +420,7 @@ async function runTool(name: string, args: Record<string, unknown>, ctx: IToolCo
       if (bytes.length > WRITE_LIMIT) throw new ToolError(`write_file accepts up to ${WRITE_LIMIT} bytes. Use get_file_url with method PUT for larger files.`);
       const written = await putObject(r, path, bytes.length, bytesIterable(bytes), { contentType: typeof args.contentType === 'string' ? args.contentType : null });
       if (!written.ok) throw new ToolError(written.message);
+      recordTraffic({ memberHash, roomId: r.roomId, ownerHash: r.config.ownerHash ?? null, up: bytes.length });
       const info = objectInfoOf(written.meta);
       return result({ room: r.roomId, path, size: info.size, contentType: info.contentType, etag: info.etag });
     }

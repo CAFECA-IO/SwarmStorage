@@ -261,10 +261,10 @@ export function useRoomUploader({
             },
             onError: (error, retryable) => reject(retryable || error === UPLOAD_CANCELLED ? new Error(error) : new FatalError(error)),
           },
-          { allowDownload, filename, signal, storedShards: stored }
+          { allowDownload, filename, signal, storedShards: stored, access: { roomId, password } }
         );
       }),
-    [allowDownload, saveMetadata]
+    [allowDownload, saveMetadata, roomId, password]
   );
 
   /**

@@ -28,13 +28,14 @@ export async function canReadShard(
   memberHash: string | null,
   password: string | null,
   client: string | null
-): Promise<boolean> {
+): Promise<false | { ownerHash: string | null }> {
   if (!isValidCid(cid)) return false;
   const access = await checkRoomAccess(roomId, password, memberHash, client, { allowService: true });
   if (!access.ok) return false;
+  const granted = { ownerHash: access.config.ownerHash ?? null };
   const full = await hasContentAccess(access.roomPath, access.config, memberHash);
   const visible = (files: TFileMetadata[]) => cidsOf(full ? files : redactFiles(files, access.config)).has(cid);
-  if (visible(await cachedRoomFiles(access.roomPath))) return true;
+  if (visible(await cachedRoomFiles(access.roomPath))) return granted;
   // Info: (20261208 - Luphia) 快取可能是舊的 (剛上傳、其他程序寫入)：重新讀取一次再拒絕
-  return visible(await cachedRoomFiles(access.roomPath, true));
+  return visible(await cachedRoomFiles(access.roomPath, true)) ? granted : false;
 }

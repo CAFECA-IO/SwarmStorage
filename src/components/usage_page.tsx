@@ -5,7 +5,7 @@ import { BoxIcon, KeyIcon, PlusIcon, ShareIcon, TrashIcon, UploadIcon, ClockIcon
 import { ApiCode } from '@/lib/status';
 import { memberHeaders } from '@/lib/member';
 import { useAuth } from '@/lib/use_auth';
-import type { IUsageReport, IUsageRoom } from '@/lib/usage';
+import type { ITransfer, IUsageReport, IUsageRoom } from '@/lib/usage';
 import type { IServiceRoomSummary } from '@/lib/service_rooms';
 
 /**
@@ -94,6 +94,81 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
   );
 }
 
+const transferText = (t: ITransfer) => `↑ ${formatSize(t.up)} · ↓ ${formatSize(t.down)}`;
+
+/**
+ * Info: (20261208 - Luphia)
+ * 每日傳輸量長條圖 (單一數列：自己的房間每天被傳了多少，上傳 + 下載)；滑過顯示當天明細，另附表格給螢幕閱讀器
+ */
+function TransferChart({ daily }: { daily: IUsageReport['traffic']['daily'] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const totals = daily.map(d => d.servedUp + d.servedDown);
+  const max = Math.max(...totals, 1);
+  const W = 600;
+  const H = 120;
+  const gap = 2;
+  const bar = W / daily.length - gap;
+  const active = hover === null ? null : daily[hover];
+  const label = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="relative">
+        <svg viewBox={`0 0 ${W} ${H}`} className="h-28 w-full" preserveAspectRatio="none" aria-hidden="true" onMouseLeave={() => setHover(null)}>
+          <line x1="0" x2={W} y1={H - 0.5} y2={H - 0.5} stroke="rgba(148,163,184,0.25)" strokeWidth="1" />
+          {daily.map((d, i) => {
+            const h = totals[i] > 0 ? Math.max(2, (totals[i] / max) * (H - 4)) : 0;
+            const x = i * (bar + gap);
+            const r = Math.min(4, bar / 2, h);
+            return (
+              <g key={d.day} onMouseEnter={() => setHover(i)}>
+                <rect x={x - gap / 2} y={0} width={bar + gap} height={H} fill="transparent" />
+                {h > 0 && (
+                  <path
+                    d={`M${x},${H} V${H - h + r} Q${x},${H - h} ${x + r},${H - h} H${x + bar - r} Q${x + bar},${H - h} ${x + bar},${H - h + r} V${H} Z`}
+                    fill="#3b82f6"
+                    opacity={hover === null || hover === i ? 1 : 0.45}
+                  />
+                )}
+              </g>
+            );
+          })}
+        </svg>
+        {active && (
+          <div className="pointer-events-none absolute top-0 right-0 rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-300 shadow-lg">
+            <span className="block font-semibold text-slate-100">{label(active.day)}</span>
+            <span className="block tabular-nums">Uploaded {formatSize(active.servedUp)}</span>
+            <span className="block tabular-nums">Downloaded {formatSize(active.servedDown)}</span>
+          </div>
+        )}
+      </div>
+      <div className="flex justify-between text-[11px] text-slate-500">
+        <span>{label(daily[0].day)}</span>
+        <span>Peak {formatSize(max === 1 && totals.every(t => t === 0) ? 0 : max)} / day</span>
+        <span>Today</span>
+      </div>
+      <table className="sr-only">
+        <caption>Data transferred in your rooms per day</caption>
+        <thead>
+          <tr>
+            <th>Day</th>
+            <th>Uploaded</th>
+            <th>Downloaded</th>
+          </tr>
+        </thead>
+        <tbody>
+          {daily.map(d => (
+            <tr key={d.day}>
+              <td>{d.day}</td>
+              <td>{formatSize(d.servedUp)}</td>
+              <td>{formatSize(d.servedDown)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function SectionTitle({ id, title, aside }: { id: string; title: string; aside?: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -149,9 +224,14 @@ function RoomRow({ room, now }: { room: IUsageRoom; now: number }) {
       <div className="w-full sm:w-56">
         <Meter used={room.usedBytes} total={room.capacityBytes} label={`Storage used in ${room.name}`} />
       </div>
-      <span className={`inline-flex shrink-0 items-center gap-1 text-xs sm:w-28 sm:justify-end ${soon ? 'text-amber-300' : 'text-slate-400'}`}>
-        <ClockIcon className="h-3.5 w-3.5" />
-        {timeLeft(room.expiresAt, now)}
+      <span className="flex shrink-0 flex-col gap-1 text-xs sm:w-32 sm:items-end">
+        <span className={`inline-flex items-center gap-1 ${soon ? 'text-amber-300' : 'text-slate-400'}`}>
+          <ClockIcon className="h-3.5 w-3.5" />
+          {timeLeft(room.expiresAt, now)}
+        </span>
+        <span className="text-[11px] text-slate-500 tabular-nums" title="Data transferred in the last 30 days">
+          {transferText(room.transfer)}
+        </span>
       </span>
     </li>
   );
@@ -159,11 +239,13 @@ function RoomRow({ room, now }: { room: IUsageRoom; now: number }) {
 
 function ServiceRoomRow({
   room,
+  transfer,
   maxReaders,
   onChanged,
   onDelete,
 }: {
   room: IServiceRoomSummary;
+  transfer: ITransfer;
   maxReaders: number;
   onChanged: () => void;
   onDelete: (room: IServiceRoomSummary) => void;
@@ -216,7 +298,7 @@ function ServiceRoomRow({
             {readers.length > 0 && <Badge tone="blue">Shared with {readers.length}</Badge>}
           </div>
           <p className="mt-1 text-[11px] text-slate-500">
-            Created {dateOf(room.createdAt)} · last write {dateTimeOf(room.lastWriteAt)}
+            Created {dateOf(room.createdAt)} · last write {dateTimeOf(room.lastWriteAt)} · 30 days {transferText(transfer)}
           </p>
         </div>
         <div className="flex shrink-0 gap-2">
@@ -582,7 +664,11 @@ export default function UsagePage() {
                   {report.service.owned.length > 0 && (
                     <ul className="flex flex-col gap-2">
                       {report.service.owned.map(room => (
-                        <ServiceRoomRow key={room.id} room={room} maxReaders={report.service.maxReaders} onChanged={refresh} onDelete={setDeleting} />
+                        <ServiceRoomRow
+                          key={room.id}
+                          room={room}
+                          transfer={report.traffic.serviceRooms[room.id] ?? { up: 0, down: 0 }}
+                          maxReaders={report.service.maxReaders} onChanged={refresh} onDelete={setDeleting} />
                       ))}
                     </ul>
                   )}
@@ -608,6 +694,28 @@ export default function UsagePage() {
                   <p className="text-[11px] text-slate-500">Shared rooms count against their owner&apos;s storage, not yours.</p>
                 </div>
               )}
+            </section>
+
+            <section className="flex flex-col gap-3" aria-labelledby="traffic-title">
+              <SectionTitle id="traffic-title" title={`Data transfer (last ${report.traffic.days} days)`} />
+              <div className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#0B1222] p-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-semibold text-slate-300">In your rooms</span>
+                    <span className="text-lg font-bold tabular-nums">{formatSize(report.traffic.served.up + report.traffic.served.down)}</span>
+                    <span className="text-xs text-slate-400 tabular-nums">{transferText(report.traffic.served)} · by everyone, including service rooms</span>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-semibold text-slate-300">By you</span>
+                    <span className="text-lg font-bold tabular-nums">{formatSize(report.traffic.mine.up + report.traffic.mine.down)}</span>
+                    <span className="text-xs text-slate-400 tabular-nums">{transferText(report.traffic.mine)} · on the site, S3 and MCP</span>
+                  </div>
+                </div>
+                <TransferChart daily={report.traffic.daily} />
+                <p className="text-[11px] leading-4 text-slate-500">
+                  Downloads and uploads on the site count every stored piece, including the extra recovery pieces, so they are larger than the file sizes.
+                </p>
+              </div>
             </section>
 
             <section className="flex flex-col gap-3" aria-labelledby="uploads-title">
