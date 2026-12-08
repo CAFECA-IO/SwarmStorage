@@ -1,9 +1,11 @@
 # CAFECA 整合：以 CAFECA 登入與 CAFECA Room
 
-DropHere 以 [CAFECA](https://github.com/CAFECA-IO/CAFECA) 帳戶作為跨裝置的身分。登入是選用的：不登入時照常以瀏覽器的匿名身分使用；登入後，房間、檔案與存取金鑰都跟著帳戶走，並可使用 CAFECA Room 等帳戶才有的功能。
+DropHere 以 [CAFECA](https://github.com/CAFECA-IO/CAFECA) 帳戶作為跨裝置的身分。登入是選用的：不登入時照常以瀏覽器的匿名身分使用；登入後，房間、檔案與存取金鑰都跟著帳戶走，並可使用 CAFECA Room 等帳戶才有的功能。外部服務以帳戶的存取金鑰，透過 S3、MCP、REST API 使用檔案，也能加入房間聊天與通話。
 
 - [以 CAFECA 登入](#以-cafeca-登入)
 - [CAFECA Room（服務房間）](#cafeca-room服務房間)
+- [Room Chat 串接](#room-chat-串接)
+- [Video Calls 串接](#video-calls-串接)
 
 ## 以 CAFECA 登入
 
@@ -75,7 +77,7 @@ CAFECA Room 是給外部服務與應用程式使用的私有儲存空間。外�
 | 讀取 | 知道房號（與密碼）的人 | 房主，與被授權讀取或寫入的 CAFECA 帳戶 |
 | 寫入 | 依房間設定 | 房主，與被授權寫入的 CAFECA 帳戶 |
 | 容量 | 每房 10 GB，付費方案可加大 | 每個帳戶所有 CAFECA Room 合計 10 GB |
-| 存取方式 | 網站、S3、MCP | S3、MCP、REST API |
+| 存取方式 | 網站、S3、MCP | S3、MCP、REST API；聊天與通話 API（見下方串接章節） |
 
 ### 開始前：存取金鑰
 
@@ -265,3 +267,182 @@ url = s3.generate_presigned_url('get_object', Params={'Bucket': bucket, 'Key': '
 - 金鑰等同帳戶的權限（含一般房間）。每個服務建一把金鑰，洩漏時在 API keys 頁撤銷那一把即可。
 - 網站的分片下載 `/api/v1/file/{cid}` 與上傳 `POST /api/v1/file` 都需帶 `?room=` 與房間權限；外部服務請使用 S3 或 MCP，不要直接依賴分片介面。
 - 分片並未加密，請勿把房間的檔案 metadata（含 CID）外流；敏感資料請在上傳前自行加密。
+
+## Room Chat 串接
+
+外部服務可以用自己 CAFECA 帳戶的存取金鑰加入房間聊天：接收房間的即時事件（訊息、有人進出、檔案新增或刪除、通話人數），並送出文字或位置訊息。一般房間與 CAFECA Room 都可以使用。
+
+<p align="center">
+  <img src="documents/images/cafeca-chat.svg" alt="外部服務串接 Room Chat：以存取金鑰 join 取得聊天 token 與 @代稱，以 Server-Sent Events 接收 ready、message、presence、file、call 等事件，送出文字或位置訊息並往前讀取聊天紀錄；CAFECA Room 只限房主與授權的帳戶" width="100%" />
+</p>
+
+### 誰可以加入
+
+| 房間 | 條件 |
+| --- | --- |
+| 一般房間 | 任何人；有密碼時需帶 `x-room-password`（房主免密碼）。付費房沒買的人看不到也不能送訊息 |
+| CAFECA Room | 只有房主與被授權（讀取或寫入皆可）的帳戶；其他人回應 404 |
+
+身分：`Authorization: Bearer <MCP token>` 以金鑰所屬的帳戶加入，暱稱為 `@代稱`，訊息的 `authorId` 固定（重新加入仍認得是自己的訊息）。不帶金鑰時以 `x-member-key`（自行產生的 64 字元 hex）作為匿名身分，只適用一般房間。
+
+### 流程
+
+```bash
+TOKEN='DHXXXXXXXXXXXXXXXXXX.<secret>'   # MCP token
+BASE=https://drophere.io
+ROOM=a3f09c1e5b7d2048                  # CAFECA Room 或 6 位數房號
+
+# 1. 加入：取得聊天 token（有效 24 小時）與暱稱
+CHAT=$(curl -s -X POST $BASE/api/v1/room/$ROOM/chat/join -H "Authorization: Bearer $TOKEN" | jq -r .payload.token)
+
+# 2. 接收事件（Server-Sent Events，保持連線）
+curl -N "$BASE/api/v1/room/$ROOM/chat/stream?token=$CHAT"
+
+# 3. 送出文字
+curl -s -X POST $BASE/api/v1/room/$ROOM/chat -H "Authorization: Bearer $CHAT" -H 'Content-Type: application/json' \
+  -d '{"text":"Backup finished: 42 files"}'
+
+# 3'. 送出位置（伺服器附上地圖截圖；text 為選填說明）
+curl -s -X POST $BASE/api/v1/room/$ROOM/chat -H "Authorization: Bearer $CHAT" -H 'Content-Type: application/json' \
+  -d '{"location":{"lat":25.033964,"lng":121.564468,"accuracy":18},"text":"Truck 7 is here"}'
+
+# 4. 往前讀取 100 則；取得位置訊息的地圖截圖 (JPEG 640 × 400)
+curl -s "$BASE/api/v1/room/$ROOM/chat?before=1000" -H "Authorization: Bearer $CHAT"
+curl -s "$BASE/api/v1/room/$ROOM/chat/location/<message id>" -H "Authorization: Bearer $CHAT" -o map.jpg
+```
+
+Python：收到檔案事件時在聊天回報（重連與 token 到期時重新加入）。
+
+```python
+import json, requests
+
+BASE, ROOM = 'https://drophere.io', 'a3f09c1e5b7d2048'
+KEY = {'Authorization': 'Bearer DHXXXXXXXXXXXXXXXXXX.<secret>'}
+
+def join():
+    res = requests.post(f'{BASE}/api/v1/room/{ROOM}/chat/join', headers=KEY).json()
+    if res['code'] != 'OK':
+        raise SystemExit(res['message'])  # 金鑰無效、沒有權限或房間已刪除
+    return res['payload']['token']
+
+def run():
+    last_msg = None
+    while True:  # 斷線或聊天 token 到期 (24 小時) 時重新加入
+        chat = join()
+        params = {'token': chat, **({'msg': last_msg} if last_msg else {})}
+        with requests.get(f'{BASE}/api/v1/room/{ROOM}/chat/stream', params=params, stream=True, timeout=90) as res:
+            for line in res.iter_lines(decode_unicode=True):
+                if not line or not line.startswith('data: '):
+                    continue  # event: ping、id:、retry: 等
+                event = json.loads(line[6:])
+                if event['type'] == 'ready' and event['history']:
+                    last_msg = event['history'][-1]['seq']
+                elif event['type'] == 'message':
+                    last_msg = event['message']['seq']
+                elif event['type'] == 'file':
+                    name = event['metadata']['filename']
+                    requests.post(f'{BASE}/api/v1/room/{ROOM}/chat', headers={'Authorization': f'Bearer {chat}'},
+                                  json={'text': f'New file: {name}'})
+                elif event['type'] == 'expired':
+                    return  # 房間到期或被刪除
+                # error（權限被收回）後連線關閉，下一輪 join 會回報原因
+
+run()
+```
+
+### 事件
+
+每個事件一行 `data: <JSON>`，以 `type` 區分；房間事件另帶 `id:`（事件序號）。伺服器每 25 秒送一次 `event: ping`，超過 60 秒沒收到任何東西時請重新連線。
+
+| type | 內容 |
+| --- | --- |
+| `ready` | 連上時第一則：`me`（自己的暱稱）、`members`、`online`、`history`（最新 100 則）、`hasMore`、`chatLocked`（付費房沒買） |
+| `message` | 新訊息：`seq`、`id`、`nickname`、`authorId`、`text`、`sentAt`、`location?`（`lat`、`lng`、`accuracy`、`image`） |
+| `presence` | 有人加入或離開：`action`、`member`、`online` |
+| `file` / `file-removed` | 房間新增或刪除檔案（網站、S3、MCP 皆會送出） |
+| `upload` / `upload-removed` | 網站上傳中的進度 |
+| `call` | 通話人數改變：`participants` |
+| `room-settings` / `pay` | 房間設定或付費狀態改變 |
+| `caught-up` / `resync` | 重連補送完畢 / 間隔太久無法補送，請重新讀取檔案清單 |
+| `expired` / `error` | 房間到期或刪除 / 權限被收回（CAFECA Room 取消授權），連線隨後關閉 |
+
+重新連線時帶 `msg=<最後收到的訊息 seq>`，伺服器只補送之後的訊息（最多 500 則）；帶 `last=<最後的事件 id>`（或 `Last-Event-ID` 標頭）可補送 2 分鐘內的其他事件。聊天 token 到期（24 小時）時串流會關閉，重新 `join` 即可。
+
+### API 與限制
+
+| API | 說明 |
+| --- | --- |
+| `POST /api/v1/room/:id/chat/join` | 加入，回傳 `{ token, memberId, nickname, expiresAt, online }`（`Bearer <MCP token>`、`x-room-password` 或 `x-member-key`） |
+| `GET /api/v1/room/:id/chat/stream?token=` | 事件串流（Server-Sent Events） |
+| `POST /api/v1/room/:id/chat` | 送出 `{ text }` 或 `{ location, text? }`（`Bearer <聊天 token>`） |
+| `GET /api/v1/room/:id/chat?before=<seq>` | 往前 100 則（`Bearer <聊天 token>`） |
+| `GET /api/v1/room/:id/chat/location/:messageId` | 位置訊息的地圖截圖（`Bearer <聊天 token>`） |
+
+- 每則最多 1,000 字；每人每 5 秒最多 5 則（超過回應 429 `RATE_LIMIT`）。
+- 房間保留最新 10,000 則，與地圖截圖一起存在房間目錄（不進 IPFS），房間刪除時一併刪除；伺服器 log 不記錄訊息內容。
+- 位置：`lat` −90 到 90、`lng` −180 到 180、`accuracy` 為公尺（選填），否則回應 400。地圖來自 `MAP_TILE_URL`（預設 OpenStreetMap，`off` 不產生截圖）；取不到地圖時訊息仍會送出，`location.image` 為 `null`。
+- 錯誤：金鑰或聊天 token 無效 401、沒有權限或房間不存在 404、付費房未解鎖 403。
+
+## Video Calls 串接
+
+通話使用自架的 [LiveKit](https://livekit.io) SFU。外部服務先加入聊天取得聊天 token，再向 DropHere 取得 LiveKit 入場憑證，然後以任何 LiveKit SDK（瀏覽器、Node.js、Python、Go、行動裝置）連線，發布或訂閱音訊、視訊與畫面分享。一般房間與 CAFECA Room 都可以使用。
+
+<p align="center">
+  <img src="documents/images/cafeca-call.svg" alt="外部服務串接 Video Calls：以存取金鑰加入聊天取得 token，向 DropHere 取得 LiveKit 入場憑證，以 LiveKit SDK 連線到自架的 LiveKit SFU；LiveKit webhook 回報人數到房間，房主可以靜音或請人離開，CAFECA Room 取消授權時移出通話" width="100%" />
+</p>
+
+### 流程
+
+```bash
+# 1. 加入聊天（同 Room Chat）
+CHAT=$(curl -s -X POST $BASE/api/v1/room/$ROOM/chat/join -H "Authorization: Bearer $TOKEN" | jq -r .payload.token)
+
+# 2. 通話狀態：{ enabled, participants, maxParticipants }
+curl -s $BASE/api/v1/room/$ROOM/call -H "Authorization: Bearer $CHAT"
+
+# 3. 入場憑證：{ url, token, identity, maxParticipants }
+curl -s -X POST $BASE/api/v1/room/$ROOM/call/token -H "Authorization: Bearer $CHAT"
+```
+
+4. 以 LiveKit SDK 連線（`url` 為 `wss://…`，`token` 為上一步的入場憑證）：
+
+```js
+// 瀏覽器或 Node.js：npm install livekit-client
+import { Room, RoomEvent } from 'livekit-client';
+
+const room = new Room({ adaptiveStream: true, dynacast: true });
+room.on(RoomEvent.ParticipantConnected, p => console.log('joined', p.name));
+await room.connect(url, token);
+await room.localParticipant.setMicrophoneEnabled(true);
+await room.localParticipant.setCameraEnabled(true);
+```
+
+```python
+# Python：pip install livekit
+import asyncio
+from livekit import rtc
+
+async def main(url: str, token: str):
+    room = rtc.Room()
+    room.on('participant_connected', lambda p: print('joined', p.name))
+    await room.connect(url, token)
+    # 發布音訊：rtc.AudioSource + rtc.LocalAudioTrack.create_audio_track(...)，再 room.local_participant.publish_track(...)
+
+asyncio.run(main(URL, TOKEN))
+```
+
+### 規則
+
+| 項目 | 說明 |
+| --- | --- |
+| 誰能加入 | 持有房間聊天 token 的人；CAFECA Room 只有房主與授權（讀取或寫入）的帳戶 |
+| LiveKit 房間 | `drophere-<房號>`（`LIVEKIT_ROOM_PREFIX` 可改） |
+| 身分 | `identity` 為房內固定代號（與檔案上傳者代號相同），`name` 為 `@代稱` 或聊天暱稱 |
+| 權限 | 可發布相機、麥克風、畫面分享（含聲音）；不開放 data channel，文字請用 Room Chat |
+| 人數 | 每房最多 50 人（`CALL_MAX_PARTICIPANTS`），人數已滿時入場憑證回應 409 `CONFLICT` |
+| 入場憑證 | 最長 6 小時，且不超過房間到期時間；CAFECA Room 沒有期限，以 6 小時為準 |
+| 人數回報 | LiveKit webhook（`POST /api/v1/livekit/webhook`）在有人加入或離開時通知 DropHere，房間串流送出 `call` 事件 |
+| 房主管理 | `POST /api/v1/room/:id/call/moderate`，body `{ identity, action: "mute" \| "remove" }`；只限房主 |
+| 結束 | 房間到期或刪除時通話結束；CAFECA Room 取消授權的帳戶立即被移出通話，也無法再取得入場憑證 |
+
+伺服器需設定 `LIVEKIT_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`（部署方式見 [`deploy/livekit/`](deploy/livekit/)）；未設定時通話狀態回應 `enabled: false`，入場憑證回應 404。

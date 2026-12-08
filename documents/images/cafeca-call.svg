@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="740" viewBox="0 0 1000 740" role="img" aria-labelledby="title desc">
+<title id="title">Video Calls for external services</title>
+<desc id="desc">An external service joins the room chat with its access key, asks DropHere for a LiveKit token, and connects to the self-hosted LiveKit SFU with a LiveKit SDK. LiveKit webhooks keep the participant count in the room. The room owner can mute or remove participants; removing an account from a CAFECA Room also removes it from the call.</desc>
+<style>
+  text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",Helvetica,Arial,sans-serif}
+  .bg{fill:#ffffff}
+  .panel{fill:#f6f8fa;stroke:#d0d7de}
+  .box{fill:#ffffff;stroke:#afb8c1}
+  .t{fill:#1f2328}
+  .m{fill:#656d76}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .h1{font-size:20px;font-weight:700}
+  .h2{font-size:14px;font-weight:700}
+  .b{font-size:12.5px}
+  .s{font-size:11px}
+  .blue{fill:#ddf4ff;stroke:#0969da}
+  .blue-t{fill:#0550ae}
+  .amber{fill:#fff8c5;stroke:#bf8700}
+  .amber-t{fill:#7d4e00}
+  .purple{fill:#fbefff;stroke:#8250df}
+  .purple-t{fill:#6639ba}
+  .green{fill:#dafbe1;stroke:#1a7f37}
+  .green-t{fill:#116329}
+  .red{fill:#ffebe9;stroke:#cf222e}
+  .red-t{fill:#a40e26}
+  .line{stroke:#57606a;fill:none}
+  .life{stroke:#afb8c1;fill:none;stroke-dasharray:4 4}
+  .dash{stroke-dasharray:5 4}
+  .head{fill:#57606a}
+  .step{fill:#0969da}
+  .step-t{fill:#ffffff;font-weight:700}
+  @media (prefers-color-scheme: dark){
+    .bg{fill:#0d1117}
+    .panel{fill:#161b22;stroke:#30363d}
+    .box{fill:#0d1117;stroke:#484f58}
+    .t{fill:#e6edf3}
+    .m{fill:#8d96a0}
+    .blue{fill:#0c2d6b;stroke:#4493f8}
+    .blue-t{fill:#a5d6ff}
+    .amber{fill:#3b2300;stroke:#d29922}
+    .amber-t{fill:#f8e3a1}
+    .purple{fill:#271052;stroke:#a371f7}
+    .purple-t{fill:#e2c5ff}
+    .green{fill:#04260f;stroke:#3fb950}
+    .green-t{fill:#7ee787}
+    .red{fill:#3c0a0f;stroke:#f85149}
+    .red-t{fill:#ffa198}
+    .line{stroke:#8d96a0}
+    .life{stroke:#484f58}
+    .head{fill:#8d96a0}
+    .step{fill:#1f6feb}
+  }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" class="head"/>
+  </marker>
+</defs>
+<rect class="bg" width="1000" height="740" rx="12"/>
+<text x="32" y="44" class="t h1" text-anchor="start">外部服務串接 Video Calls</text>
+<text x="32" y="66" class="m b" text-anchor="start">先加入聊天取得 token → 向 DropHere 取得 LiveKit 入場憑證 → 以 LiveKit SDK 連線 · 音訊、視訊、畫面分享</text>
+<rect x="25" y="86" width="210" height="50" rx="8" class="blue" />
+<text x="130" y="107" class="blue-t h2" text-anchor="middle">外部服務</text>
+<text x="130" y="125" class="blue-t s" text-anchor="middle">LiveKit SDK（JS / Python / …）</text>
+<rect x="365" y="86" width="210" height="50" rx="8" class="green" />
+<text x="470" y="107" class="green-t h2" text-anchor="middle">DropHere 伺服器</text>
+<text x="470" y="125" class="green-t s" text-anchor="middle">/api/v1/room/:id/…</text>
+<rect x="715" y="86" width="210" height="50" rx="8" class="purple" />
+<text x="820" y="107" class="purple-t h2" text-anchor="middle">LiveKit SFU</text>
+<text x="820" y="125" class="purple-t s" text-anchor="middle">自架，wss :443，TURN 備援</text>
+<path d="M130,136 L130,500" class="life" stroke-width="1.6"/>
+<path d="M470,136 L470,500" class="life" stroke-width="1.6"/>
+<path d="M820,136 L820,500" class="life" stroke-width="1.6"/>
+<path d="M134,172 L464,172" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="152" cy="156" r="10" class="step"/>
+<text x="152" y="160" class="step-t s" text-anchor="middle">1</text>
+<text x="168" y="160" class="t b mono" text-anchor="start">POST …/chat/join</text>
+<text x="168" y="188" class="m s" text-anchor="start">Bearer &lt;MCP token&gt; → 聊天 token</text>
+<path d="M134,226 L464,226" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="152" cy="210" r="10" class="step"/>
+<text x="152" y="214" class="step-t s" text-anchor="middle">2</text>
+<text x="168" y="214" class="t b mono" text-anchor="start">GET …/call</text>
+<text x="168" y="242" class="m s" text-anchor="start">Bearer &lt;聊天 token&gt; → 目前人數 / 上限</text>
+<path d="M134,280 L464,280" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="152" cy="264" r="10" class="step"/>
+<text x="152" y="268" class="step-t s" text-anchor="middle">3</text>
+<text x="168" y="268" class="t b mono" text-anchor="start">POST …/call/token</text>
+<text x="168" y="296" class="m s" text-anchor="start">→ { url, token, identity }</text>
+<rect x="320" y="298" width="300" height="60" rx="8" class="box" />
+<text x="332" y="318" class="t s mono" text-anchor="start">LiveKit 房間 drophere-&lt;房號&gt;</text>
+<text x="332" y="334" class="m s" text-anchor="start">identity = 房內固定代號 · name = @代稱</text>
+<text x="332" y="350" class="m s" text-anchor="start">相機、麥克風、畫面分享；不開 data channel</text>
+<path d="M134,394 L814,394" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="152" cy="378" r="10" class="step"/>
+<text x="152" y="382" class="step-t s" text-anchor="middle">4</text>
+<text x="168" y="382" class="t b mono" text-anchor="start">room.connect(url, token)</text>
+<text x="168" y="410" class="m s" text-anchor="start">以 LiveKit SDK 連線：發布 / 訂閱音訊、視訊、畫面分享（simulcast）</text>
+<path d="M816,448 L476,448" class="line dash" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="492" cy="432" r="10" class="step"/>
+<text x="492" y="436" class="step-t s" text-anchor="middle">5</text>
+<text x="508" y="436" class="t b mono" text-anchor="start">POST /api/v1/livekit/webhook</text>
+<text x="508" y="464" class="m s" text-anchor="start">加入 / 離開 → 房間串流送出 call 事件（participants）</text>
+<path d="M134,496 L464,496" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="152" cy="480" r="10" class="step"/>
+<text x="152" y="484" class="step-t s" text-anchor="middle">6</text>
+<text x="168" y="484" class="t b mono" text-anchor="start">POST …/call/moderate</text>
+<text x="168" y="512" class="m s" text-anchor="start">房主：{ identity, action: &quot;mute&quot; | &quot;remove&quot; }</text>
+<rect x="32" y="524" width="936" height="196" rx="10" class="panel" />
+<text x="48" y="548" class="t h2" text-anchor="start">規則</text>
+<rect x="48" y="562" width="216" height="142" rx="8" class="green" />
+<text x="60" y="584" class="green-t h2" text-anchor="start">誰能加入</text>
+<text x="60" y="606" class="green-t s" text-anchor="start">持有房間聊天 token 的人</text>
+<text x="60" y="626" class="green-t s" text-anchor="start">CAFECA Room：房主與授權的帳戶</text>
+<text x="60" y="646" class="green-t s" text-anchor="start">（讀取或寫入皆可）</text>
+<text x="60" y="666" class="green-t s" text-anchor="start">密碼房需先通過密碼</text>
+<rect x="276" y="562" width="216" height="142" rx="8" class="blue" />
+<text x="288" y="584" class="blue-t h2" text-anchor="start">人數與憑證</text>
+<text x="288" y="606" class="blue-t s" text-anchor="start">每房最多 50 人</text>
+<text x="288" y="626" class="blue-t s" text-anchor="start">（CALL_MAX_PARTICIPANTS）</text>
+<text x="288" y="646" class="blue-t s" text-anchor="start">入場憑證最長 6 小時、</text>
+<text x="288" y="666" class="blue-t s" text-anchor="start">不超過房間到期時間</text>
+<rect x="504" y="562" width="216" height="142" rx="8" class="amber" />
+<text x="516" y="584" class="amber-t h2" text-anchor="start">房主管理</text>
+<text x="516" y="606" class="amber-t s" text-anchor="start">關閉某人的麥克風</text>
+<text x="516" y="626" class="amber-t s" text-anchor="start">請某人離開通話</text>
+<text x="516" y="646" class="amber-t s" text-anchor="start">只有房主能做</text>
+<rect x="732" y="562" width="216" height="142" rx="8" class="red" />
+<text x="744" y="584" class="red-t h2" text-anchor="start">結束與收回</text>
+<text x="744" y="606" class="red-t s" text-anchor="start">房間到期或刪除：通話結束</text>
+<text x="744" y="626" class="red-t s" text-anchor="start">CAFECA Room 取消授權：</text>
+<text x="744" y="646" class="red-t s" text-anchor="start">立即移出通話、</text>
+<text x="744" y="666" class="red-t s" text-anchor="start">無法再取得入場憑證</text>
+</svg>

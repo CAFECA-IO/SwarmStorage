@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800" viewBox="0 0 1000 800" role="img" aria-labelledby="title desc">
+<title id="title">Room Chat for external services</title>
+<desc id="desc">An external service joins the room chat with its access key (Bearer MCP token), receives a chat token and its @handle, listens to room events over Server-Sent Events, sends text or location messages and pages back through the history. In a CAFECA Room only the owner and granted accounts can join.</desc>
+<style>
+  text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",Helvetica,Arial,sans-serif}
+  .bg{fill:#ffffff}
+  .panel{fill:#f6f8fa;stroke:#d0d7de}
+  .box{fill:#ffffff;stroke:#afb8c1}
+  .t{fill:#1f2328}
+  .m{fill:#656d76}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .h1{font-size:20px;font-weight:700}
+  .h2{font-size:14px;font-weight:700}
+  .b{font-size:12.5px}
+  .s{font-size:11px}
+  .blue{fill:#ddf4ff;stroke:#0969da}
+  .blue-t{fill:#0550ae}
+  .amber{fill:#fff8c5;stroke:#bf8700}
+  .amber-t{fill:#7d4e00}
+  .purple{fill:#fbefff;stroke:#8250df}
+  .purple-t{fill:#6639ba}
+  .green{fill:#dafbe1;stroke:#1a7f37}
+  .green-t{fill:#116329}
+  .red{fill:#ffebe9;stroke:#cf222e}
+  .red-t{fill:#a40e26}
+  .line{stroke:#57606a;fill:none}
+  .life{stroke:#afb8c1;fill:none;stroke-dasharray:4 4}
+  .dash{stroke-dasharray:5 4}
+  .head{fill:#57606a}
+  .step{fill:#0969da}
+  .step-t{fill:#ffffff;font-weight:700}
+  @media (prefers-color-scheme: dark){
+    .bg{fill:#0d1117}
+    .panel{fill:#161b22;stroke:#30363d}
+    .box{fill:#0d1117;stroke:#484f58}
+    .t{fill:#e6edf3}
+    .m{fill:#8d96a0}
+    .blue{fill:#0c2d6b;stroke:#4493f8}
+    .blue-t{fill:#a5d6ff}
+    .amber{fill:#3b2300;stroke:#d29922}
+    .amber-t{fill:#f8e3a1}
+    .purple{fill:#271052;stroke:#a371f7}
+    .purple-t{fill:#e2c5ff}
+    .green{fill:#04260f;stroke:#3fb950}
+    .green-t{fill:#7ee787}
+    .red{fill:#3c0a0f;stroke:#f85149}
+    .red-t{fill:#ffa198}
+    .line{stroke:#8d96a0}
+    .life{stroke:#484f58}
+    .head{fill:#8d96a0}
+    .step{fill:#1f6feb}
+  }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" class="head"/>
+  </marker>
+</defs>
+<rect class="bg" width="1000" height="800" rx="12"/>
+<text x="32" y="44" class="t h1" text-anchor="start">外部服務串接 Room Chat</text>
+<text x="32" y="66" class="m b" text-anchor="start">以存取金鑰加入 · Server-Sent Events 接收房間事件 · 送出文字或位置 · CAFECA Room 只限房主與授權的帳戶</text>
+<rect x="55" y="86" width="190" height="50" rx="8" class="blue" />
+<text x="150" y="107" class="blue-t h2" text-anchor="middle">外部服務</text>
+<text x="150" y="125" class="blue-t s" text-anchor="middle">存取金鑰（MCP token）</text>
+<rect x="465" y="86" width="190" height="50" rx="8" class="green" />
+<text x="560" y="107" class="green-t h2" text-anchor="middle">DropHere 伺服器</text>
+<text x="560" y="125" class="green-t s" text-anchor="middle">chat hub</text>
+<path d="M150,136 L150,504" class="life" stroke-width="1.6"/>
+<path d="M560,136 L560,504" class="life" stroke-width="1.6"/>
+<path d="M154,174 L554,174" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="172" cy="158" r="10" class="step"/>
+<text x="172" y="162" class="step-t s" text-anchor="middle">1</text>
+<text x="188" y="162" class="t b mono" text-anchor="start">POST /api/v1/room/:id/chat/join</text>
+<text x="188" y="190" class="m s" text-anchor="start">Authorization: Bearer &lt;MCP token&gt;（密碼房另帶 x-room-password）</text>
+<path d="M556,228 L156,228" class="line dash" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="188" y="216" class="t b mono" text-anchor="start">{ token, nickname: &quot;@handle&quot;, expiresAt }</text>
+<text x="188" y="244" class="m s" text-anchor="start">聊天 token 有效 24 小時，到期後重新 join</text>
+<path d="M154,284 L554,284" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="172" cy="268" r="10" class="step"/>
+<text x="172" y="272" class="step-t s" text-anchor="middle">2</text>
+<text x="188" y="272" class="t b mono" text-anchor="start">GET /api/v1/room/:id/chat/stream?token=</text>
+<text x="188" y="300" class="m s" text-anchor="start">Server-Sent Events；重連時帶 msg=&lt;最後訊息序號&gt;，只補送漏掉的</text>
+<path d="M154,340 L554,340" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="172" cy="324" r="10" class="step"/>
+<text x="172" y="328" class="step-t s" text-anchor="middle">3</text>
+<text x="188" y="328" class="t b mono" text-anchor="start">POST /api/v1/room/:id/chat</text>
+<text x="188" y="356" class="m s" text-anchor="start">{ text } 或 { location: { lat, lng, accuracy }, text? }（伺服器附上地圖截圖）</text>
+<path d="M154,396 L554,396" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="172" cy="380" r="10" class="step"/>
+<text x="172" y="384" class="step-t s" text-anchor="middle">4</text>
+<text x="188" y="384" class="t b mono" text-anchor="start">GET /api/v1/room/:id/chat?before=&lt;seq&gt;</text>
+<text x="188" y="412" class="m s" text-anchor="start">往前讀 100 則；GET …/chat/location/:messageId 取得地圖截圖</text>
+<path d="M556,452 L156,452" class="line dash" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="188" y="440" class="t b mono" text-anchor="start">data: { &quot;type&quot;: &quot;message&quot;, … }</text>
+<text x="188" y="468" class="m s" text-anchor="start">所有連線即時收到；心跳 event: ping 每 25 秒</text>
+<rect x="700" y="86" width="268" height="418" rx="10" class="panel" />
+<text x="716" y="110" class="t h2" text-anchor="start">規則</text>
+<text x="716" y="134" class="t b" text-anchor="start">身分</text>
+<text x="716" y="152" class="m s" text-anchor="start">金鑰屬於誰就是誰；暱稱為 @代稱</text>
+<text x="716" y="168" class="m s" text-anchor="start">一般房間也可用瀏覽器金鑰匿名加入</text>
+<text x="716" y="198" class="t b" text-anchor="start">CAFECA Room</text>
+<text x="716" y="216" class="m s" text-anchor="start">只有房主與授權的帳戶能 join</text>
+<text x="716" y="232" class="m s" text-anchor="start">取消授權：token 立即失效、</text>
+<text x="716" y="248" class="m s" text-anchor="start">串流關閉、移出通話</text>
+<text x="716" y="278" class="t b" text-anchor="start">付費房</text>
+<text x="716" y="296" class="m s" text-anchor="start">沒買的人收不到訊息、不能送</text>
+<text x="716" y="326" class="t b" text-anchor="start">限制</text>
+<text x="716" y="344" class="m s" text-anchor="start">每則 1,000 字、每人 5 則 / 5 秒</text>
+<text x="716" y="360" class="m s" text-anchor="start">保留最新 10,000 則</text>
+<text x="716" y="376" class="m s" text-anchor="start">房間刪除時一併刪除</text>
+<text x="716" y="406" class="t b" text-anchor="start">不寫入</text>
+<text x="716" y="424" class="m s" text-anchor="start">IPFS 與伺服器 log 都不含訊息內容</text>
+<rect x="32" y="524" width="936" height="256" rx="10" class="panel" />
+<text x="48" y="548" class="t h2" text-anchor="start">串流事件（data 為 JSON，type 區分）</text>
+<rect x="48" y="562" width="216" height="92" rx="8" class="blue" />
+<text x="60" y="584" class="blue-t b mono" text-anchor="start">ready</text>
+<text x="60" y="606" class="blue-t s" text-anchor="start">連上時第一則：me、在線成員、</text>
+<text x="60" y="623" class="blue-t s" text-anchor="start">最新 100 則 history、hasMore</text>
+<rect x="276" y="562" width="216" height="92" rx="8" class="green" />
+<text x="288" y="584" class="green-t b mono" text-anchor="start">message</text>
+<text x="288" y="606" class="green-t s" text-anchor="start">新訊息：seq、nickname、text、</text>
+<text x="288" y="623" class="green-t s" text-anchor="start">sentAt、location?</text>
+<rect x="504" y="562" width="216" height="92" rx="8" class="purple" />
+<text x="516" y="584" class="purple-t b mono" text-anchor="start">presence</text>
+<text x="516" y="606" class="purple-t s" text-anchor="start">有人加入或離開，</text>
+<text x="516" y="623" class="purple-t s" text-anchor="start">附在線人數 online</text>
+<rect x="732" y="562" width="216" height="92" rx="8" class="amber" />
+<text x="744" y="584" class="amber-t b mono" text-anchor="start">file / file-removed</text>
+<text x="744" y="606" class="amber-t s" text-anchor="start">房間新增或刪除檔案</text>
+<text x="744" y="623" class="amber-t s" text-anchor="start">（含 S3、MCP 寫入）</text>
+<rect x="48" y="666" width="216" height="92" rx="8" class="blue" />
+<text x="60" y="688" class="blue-t b mono" text-anchor="start">upload / upload-removed</text>
+<text x="60" y="710" class="blue-t s" text-anchor="start">網站上傳中的進度</text>
+<rect x="276" y="666" width="216" height="92" rx="8" class="green" />
+<text x="288" y="688" class="green-t b mono" text-anchor="start">call</text>
+<text x="288" y="710" class="green-t s" text-anchor="start">通話人數改變：participants</text>
+<rect x="504" y="666" width="216" height="92" rx="8" class="purple" />
+<text x="516" y="688" class="purple-t b mono" text-anchor="start">caught-up / resync</text>
+<text x="516" y="710" class="purple-t s" text-anchor="start">重連補送完畢 / 間隔太久，</text>
+<text x="516" y="727" class="purple-t s" text-anchor="start">請重新讀取檔案清單</text>
+<rect x="732" y="666" width="216" height="92" rx="8" class="red" />
+<text x="744" y="688" class="red-t b mono" text-anchor="start">expired / error</text>
+<text x="744" y="710" class="red-t s" text-anchor="start">房間到期或刪除 / 權限被收回，</text>
+<text x="744" y="727" class="red-t s" text-anchor="start">連線關閉</text>
+</svg>
