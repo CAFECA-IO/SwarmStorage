@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="900" viewBox="0 0 1000 900" role="img" aria-labelledby="title desc">
+<title id="title">Account inbox: unread counts, incoming calls and live events</title>
+<desc id="desc">One identity on several devices: the summary API lists every room with its latest message, unread count and call, one Server-Sent Events stream pushes new messages, read positions, call start and end and room changes for all rooms, and the read API stores the read position in DropHere so every device stays in sync.</desc>
+<style>
+  text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",Helvetica,Arial,sans-serif}
+  .bg{fill:#ffffff}
+  .panel{fill:#f6f8fa;stroke:#d0d7de}
+  .box{fill:#ffffff;stroke:#afb8c1}
+  .t{fill:#1f2328}
+  .m{fill:#656d76}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .h1{font-size:20px;font-weight:700}
+  .h2{font-size:14px;font-weight:700}
+  .b{font-size:12.5px}
+  .s{font-size:11px}
+  .blue{fill:#ddf4ff;stroke:#0969da}
+  .blue-t{fill:#0550ae}
+  .amber{fill:#fff8c5;stroke:#bf8700}
+  .amber-t{fill:#7d4e00}
+  .purple{fill:#fbefff;stroke:#8250df}
+  .purple-t{fill:#6639ba}
+  .green{fill:#dafbe1;stroke:#1a7f37}
+  .green-t{fill:#116329}
+  .red{fill:#ffebe9;stroke:#cf222e}
+  .red-t{fill:#a40e26}
+  .line{stroke:#57606a;fill:none}
+  .life{stroke:#afb8c1;fill:none;stroke-dasharray:4 4}
+  .dash{stroke-dasharray:5 4}
+  .head{fill:#57606a}
+  .step{fill:#0969da}
+  .step-t{fill:#ffffff;font-weight:700}
+  @media (prefers-color-scheme: dark){
+    .bg{fill:#0d1117}
+    .panel{fill:#161b22;stroke:#30363d}
+    .box{fill:#0d1117;stroke:#484f58}
+    .t{fill:#e6edf3}
+    .m{fill:#8d96a0}
+    .blue{fill:#0c2d6b;stroke:#4493f8}
+    .blue-t{fill:#a5d6ff}
+    .amber{fill:#3b2300;stroke:#d29922}
+    .amber-t{fill:#f8e3a1}
+    .purple{fill:#271052;stroke:#a371f7}
+    .purple-t{fill:#e2c5ff}
+    .green{fill:#04260f;stroke:#3fb950}
+    .green-t{fill:#7ee787}
+    .red{fill:#3c0a0f;stroke:#f85149}
+    .red-t{fill:#ffa198}
+    .line{stroke:#8d96a0}
+    .life{stroke:#484f58}
+    .head{fill:#8d96a0}
+    .step{fill:#1f6feb}
+  }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" class="head"/>
+  </marker>
+</defs>
+<rect class="bg" width="1000" height="900" rx="12"/>
+<text x="32" y="44" class="t h1" text-anchor="start">帳戶層級：未讀數、來電與即時推送</text>
+<text x="32" y="66" class="m b" text-anchor="start">同一個身分、多個裝置 · 一個 API 取得全部房間摘要 · 一條串流收全部房間事件 · 已讀位置存在 DropHere</text>
+<rect x="40" y="86" width="200" height="50" rx="8" class="blue" />
+<text x="140" y="107" class="blue-t h2" text-anchor="middle">裝置 A</text>
+<text x="140" y="125" class="blue-t s" text-anchor="middle">網頁 / 外部服務</text>
+<rect x="400" y="86" width="200" height="50" rx="8" class="green" />
+<text x="500" y="107" class="green-t h2" text-anchor="middle">DropHere 伺服器</text>
+<text x="500" y="125" class="green-t s" text-anchor="middle">存取金鑰驗證</text>
+<rect x="760" y="86" width="200" height="50" rx="8" class="blue" />
+<text x="860" y="107" class="blue-t h2" text-anchor="middle">裝置 B</text>
+<text x="860" y="125" class="blue-t s" text-anchor="middle">手機（同一個帳戶）</text>
+<path d="M140,136 L140,560" class="life" stroke-width="1.6"/>
+<path d="M500,136 L500,560" class="life" stroke-width="1.6"/>
+<path d="M860,136 L860,560" class="life" stroke-width="1.6"/>
+<path d="M144,174 L494,174" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="162" cy="158" r="10" class="step"/>
+<text x="162" y="162" class="step-t s" text-anchor="middle">1</text>
+<text x="178" y="162" class="t b mono" text-anchor="start">GET /api/v1/me/rooms/summary</text>
+<text x="178" y="190" class="m s" text-anchor="start">每間房：latestSeq、unread、lastMessage、call</text>
+<path d="M144,226 L494,226" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="162" cy="210" r="10" class="step"/>
+<text x="162" y="214" class="step-t s" text-anchor="middle">2</text>
+<text x="178" y="214" class="t b mono" text-anchor="start">GET /api/v1/me/rooms/events</text>
+<text x="178" y="242" class="m s" text-anchor="start">SSE；先收到 ready（全部摘要）</text>
+<path d="M856,226 L506,226" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="522" cy="210" r="10" class="step"/>
+<text x="522" y="214" class="step-t s" text-anchor="middle">2</text>
+<text x="538" y="214" class="t b mono" text-anchor="start">events?token=&lt;streamToken&gt;</text>
+<text x="538" y="242" class="m s" text-anchor="start">EventSource 不能帶標頭</text>
+<rect x="350" y="252" width="300" height="44" rx="8" class="amber" />
+<text x="500" y="271" class="amber-t b" text-anchor="middle">房間有新訊息（任何人、任何介面）</text>
+<text x="500" y="288" class="amber-t s" text-anchor="middle">送出者自動讀到自己那一則</text>
+<path d="M496,328 L146,328" class="line dash" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="156" y="316" class="t b mono" text-anchor="start">message { room, unread: 4 }</text>
+<path d="M504,328 L854,328" class="line dash" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="516" y="316" class="t b mono" text-anchor="start">message { room, unread: 4 }</text>
+<path d="M144,384 L494,384" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="162" cy="368" r="10" class="step"/>
+<text x="162" y="372" class="step-t s" text-anchor="middle">3</text>
+<text x="178" y="372" class="t b mono" text-anchor="start">POST …/chat/read { seq: 4 }</text>
+<text x="178" y="400" class="m s" text-anchor="start">存在 DropHere；只往後移動</text>
+<path d="M504,438 L854,438" class="line dash" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="516" y="426" class="t b mono" text-anchor="start">read { room, lastRead: 4, unread: 0 }</text>
+<text x="516" y="454" class="m s" text-anchor="start">另一台裝置的未讀數同步歸零</text>
+<rect x="350" y="466" width="300" height="44" rx="8" class="purple" />
+<text x="500" y="485" class="purple-t b" text-anchor="middle">LiveKit webhook：有人開始通話</text>
+<text x="500" y="502" class="purple-t s" text-anchor="middle">最早加入的人 = 發起人</text>
+<path d="M496,542 L146,542" class="line dash" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="156" y="530" class="t b mono" text-anchor="start">call-started { startedBy }</text>
+<path d="M504,542 L854,542" class="line dash" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="516" y="530" class="t b mono" text-anchor="start">call-started → 顯示來電</text>
+<rect x="32" y="584" width="936" height="296" rx="10" class="panel" />
+<text x="48" y="608" class="t h2" text-anchor="start">規則</text>
+<rect x="48" y="622" width="216" height="160" rx="8" class="green" />
+<text x="60" y="644" class="green-t h2" text-anchor="start">我的房間</text>
+<text x="60" y="666" class="green-t s" text-anchor="start">自己建立的房間</text>
+<text x="60" y="684" class="green-t s" text-anchor="start">自己的與授權給我的 CAFECA Room</text>
+<text x="60" y="702" class="green-t s" text-anchor="start">用這個身分加入過聊天的房間</text>
+<text x="60" y="738" class="green-t s" text-anchor="start">刪除、到期、取消授權、</text>
+<text x="60" y="756" class="green-t s" text-anchor="start">改了密碼、付費房沒權限 → 移除</text>
+<rect x="276" y="622" width="216" height="160" rx="8" class="blue" />
+<text x="288" y="644" class="blue-t h2" text-anchor="start">未讀數</text>
+<text x="288" y="666" class="blue-t s" text-anchor="start">已讀位置之後、別人送的訊息</text>
+<text x="288" y="684" class="blue-t s" text-anchor="start">房間第一次出現時從最新一則</text>
+<text x="288" y="702" class="blue-t s" text-anchor="start">開始算（舊訊息不算未讀）</text>
+<text x="288" y="738" class="blue-t s" text-anchor="start">送出訊息 = 讀到自己那一則</text>
+<text x="288" y="756" class="blue-t s" text-anchor="start">只算最新 10,000 則</text>
+<rect x="504" y="622" width="216" height="160" rx="8" class="amber" />
+<text x="516" y="644" class="amber-t h2" text-anchor="start">已讀位置</text>
+<text x="516" y="666" class="amber-t s" text-anchor="start">存在 DropHere，換裝置同步</text>
+<text x="516" y="684" class="amber-t s" text-anchor="start">只往後移動：舊裝置不會</text>
+<text x="516" y="702" class="amber-t s" text-anchor="start">蓋掉新的位置</text>
+<text x="516" y="738" class="amber-t s" text-anchor="start">超過最新一則時取最新一則</text>
+<text x="516" y="756" class="amber-t s" text-anchor="start">可用存取金鑰或聊天 token</text>
+<rect x="732" y="622" width="216" height="160" rx="8" class="purple" />
+<text x="744" y="644" class="purple-t h2" text-anchor="start">通話</text>
+<text x="744" y="666" class="purple-t s" text-anchor="start">人數、開始時間、發起人、</text>
+<text x="744" y="684" class="purple-t s" text-anchor="start">我是否已在通話中</text>
+<text x="744" y="720" class="purple-t s" text-anchor="start">webhook 即時推送開始 / 結束</text>
+<text x="744" y="738" class="purple-t s" text-anchor="start">沒有 webhook 時摘要向</text>
+<text x="744" y="756" class="purple-t s" text-anchor="start">LiveKit 查詢（快取 15 秒）</text>
+<text x="48" y="806" class="t s mono" text-anchor="start">事件：ready · message · read · call-started · call-updated · call-ended · room-added · room-removed（每 25 秒 event: ping）</text>
+<text x="48" y="830" class="m s" text-anchor="start">驗證：Authorization: Bearer &lt;MCP token&gt;（存取金鑰）；也接受網站登入或瀏覽器金鑰。</text>
+<text x="48" y="850" class="m s" text-anchor="start">串流另接受 ?token=&lt;streamToken&gt;（摘要 API 回傳，一小時）；已讀 API 另接受該房間的聊天 token。</text>
+</svg>

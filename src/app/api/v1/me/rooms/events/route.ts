@@ -8,6 +8,8 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 const HEARTBEAT_MS = 25000;
+// Info: (20261208 - Luphia) 以 ?token= 連線時允許其他網站的網頁直接開 EventSource (不帶 cookie，只靠串流 token)
+const CORS = { 'Access-Control-Allow-Origin': '*' };
 const MAX_QUEUED = 500;
 
 /**
@@ -16,8 +18,10 @@ const MAX_QUEUED = 500;
  * 第一則為 ready (全部房間的摘要)；重新連線時同樣先收到 ready，不需要補送
  */
 export async function GET(request: NextRequest) {
-  const auth = await inboxIdentity(request, { streamToken: request.nextUrl.searchParams.get('token') });
-  if (!auth.ok) return jsonFail(ApiCode.UNAUTHORIZED, auth.message);
+  const streamToken = request.nextUrl.searchParams.get('token');
+  const cors = streamToken ? CORS : {};
+  const auth = await inboxIdentity(request, { streamToken });
+  if (!auth.ok) return jsonFail(ApiCode.UNAUTHORIZED, auth.message, { headers: cors });
 
   const encoder = new TextEncoder();
   let stop = () => {};
@@ -72,6 +76,7 @@ export async function GET(request: NextRequest) {
       'Cache-Control': 'no-cache, no-store, no-transform',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
+      ...cors,
     },
   });
 }

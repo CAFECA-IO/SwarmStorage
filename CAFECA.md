@@ -6,6 +6,7 @@ DropHere 以 [CAFECA](https://github.com/CAFECA-IO/CAFECA) 帳戶作為跨裝置
 - [CAFECA Room（服務房間）](#cafeca-room服務房間)
 - [Room Chat 串接](#room-chat-串接)
 - [Video Calls 串接](#video-calls-串接)
+- [帳戶層級：未讀數、來電與即時推送](#帳戶層級未讀數來電與即時推送)
 
 ## 以 CAFECA 登入
 
@@ -446,3 +447,148 @@ asyncio.run(main(URL, TOKEN))
 | 結束 | 房間到期或刪除時通話結束；CAFECA Room 取消授權的帳戶立即被移出通話，也無法再取得入場憑證 |
 
 伺服器需設定 `LIVEKIT_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`（部署方式見 [`deploy/livekit/`](deploy/livekit/)）；未設定時通話狀態回應 `enabled: false`，入場憑證回應 404。
+
+## 帳戶層級：未讀數、來電與即時推送
+
+三個帳戶層級的 API，讓網頁或外部服務一次掌握「我所在的每一間房」：打開時用摘要顯示每間房的未讀數與進行中的來電，之後用一條串流接收所有房間的新訊息、通話開始與結束，並把讀到哪一則記在 DropHere，換裝置也同步。
+
+<p align="center">
+  <img src="documents/images/cafeca-inbox.svg" alt="帳戶層級的收件匣：裝置 A 以摘要 API 取得每間房的未讀數與通話，兩台裝置各連一條事件串流；有新訊息時兩邊都收到 message，裝置 A 記錄已讀後裝置 B 收到 read 而同步歸零，LiveKit webhook 通知通話開始時兩邊都收到 call-started" width="100%" />
+</p>
+
+### 驗證與「我的房間」
+
+- **身分**：`Authorization: Bearer <MCP token>`（存取金鑰）；DropHere 網站上也可用 CAFECA 登入或瀏覽器金鑰。同一個帳戶的所有金鑰與登入都看到同一份未讀數。
+- **串流**：瀏覽器的 `EventSource` 不能帶標頭，改用摘要 API 回傳的 `streamToken`（一小時有效）：`/api/v1/me/rooms/events?token=<streamToken>`。
+- **我的房間**：自己建立的房間、自己的與被授權的 CAFECA Room、以這個身分加入過聊天（`chat/join`）的房間。房間刪除或到期、CAFECA Room 取消授權、加入後房間改了密碼、付費房沒有權限時，房間會從清單移除。
+
+| API | 說明 |
+| --- | --- |
+| `GET /api/v1/me/rooms/summary` | 每間房的最新訊息序號、已讀位置、未讀數、最後一則訊息與通話；另回傳全部未讀數與 `streamToken` |
+| `GET /api/v1/me/rooms/events` | Server-Sent Events：所有房間的新訊息、已讀變化、通話開始 / 更新 / 結束、房間加入 / 移除 |
+| `POST /api/v1/room/:id/chat/read` | body `{ seq }`：記錄讀到哪一則（也接受該房間的聊天 token） |
+
+### 摘要
+
+```bash
+curl -s https://drophere.io/api/v1/me/rooms/summary -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "rooms": [
+    {
+      "room": "a3f09c1e5b7d2048",
+      "type": "cafeca-room",
+      "name": "Ops",
+      "owner": false,
+      "access": "write",
+      "expiresAt": null,
+      "latestSeq": 42,
+      "lastRead": 38,
+      "unread": 3,
+      "lastMessage": { "seq": 42, "nickname": "@alice", "text": "Deploy done", "sentAt": 1796718000000, "location": false },
+      "call": {
+        "active": true,
+        "participants": 2,
+        "startedAt": 1796717900000,
+        "startedBy": { "identity": "9f2c41d07a3b5e18", "name": "@alice", "me": false },
+        "joined": false
+      }
+    }
+  ],
+  "unread": 3,
+  "streamToken": "…",
+  "streamTokenExpiresAt": 1796721600000,
+  "serverTime": 1796718005000
+}
+```
+
+- 回應包在一般的 `{ success, code, message, payload }` 中，上面是 `payload`。
+- `type`：`room`（6 位數房間）或 `cafeca-room`；`access`：`owner`、`member`（一般房間的成員）、`read`、`write`。
+- `unread`：已讀位置之後、**別人**送的訊息數（只算最新 10,000 則）。房間第一次出現在清單時，已讀位置從當時最新一則開始，之前的訊息不算未讀；自己送出訊息時自動讀到那一則。
+- `call`：伺服器未設定通話時為 `null`。`active` 時有人數、開始時間與發起人（最早加入的人）；`startedBy.me` 表示是不是自己發起，`joined` 表示自己是否已在通話中——`active && !joined && !startedBy.me` 即可顯示為「來電」。
+- 房間依「進行中的通話優先、再依最後一則訊息時間」排序。
+
+### 事件串流
+
+每個事件一行 `data: <JSON>`，以 `type` 區分；每 25 秒送一次 `event: ping`。連上（或重新連上）時第一則一定是 `ready`，內容與摘要相同，因此斷線後不需要補送，以 `ready` 取代本地狀態即可。
+
+| type | 內容 |
+| --- | --- |
+| `ready` | `rooms`：全部房間的摘要（同 summary） |
+| `message` | `room`、`message`（同 Room Chat 的訊息）、`latestSeq`、`unread`（這間房我的未讀數） |
+| `read` | `room`、`lastRead`、`unread`：自己在任何裝置記錄了已讀 |
+| `call-started` | `room`、`call`（同摘要的 `call`，含發起人） |
+| `call-updated` | `room`、`call`：人數改變、有人加入或離開 |
+| `call-ended` | `room`、`startedAt`、`endedAt`、`startedBy` |
+| `room-added` | `room`：新的房間摘要（被授權、建立房間、加入聊天） |
+| `room-removed` | `room`：房號（取消授權、房間刪除或到期、改了密碼） |
+
+通話的開始與結束由 LiveKit webhook 即時通知；伺服器沒有收到 webhook 時（例如剛重新啟動），摘要會直接向 LiveKit 查詢（快取 15 秒），但不會主動推送。
+
+### 記錄已讀
+
+```bash
+curl -s -X POST https://drophere.io/api/v1/room/a3f09c1e5b7d2048/chat/read \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"seq":42}'
+# → payload: { "lastRead": 42, "unread": 0, "latestSeq": 42 }
+```
+
+- 已讀位置存在 DropHere（每個身分一份），換裝置也同步；同一個帳戶的其他連線會收到 `read` 事件。
+- 只會往後移動：較舊的裝置送來較小的 `seq` 不會蓋掉新的位置；超過最新一則時取最新一則。
+- 沒有加入過聊天的一般房間回應 404（需先 `chat/join`）。
+
+### 範例：網頁顯示未讀數與來電
+
+存取金鑰等同帳戶的權限，不能放進瀏覽器的程式碼。做法是由自己的伺服器帶金鑰呼叫摘要與已讀 API，瀏覽器只拿到一小時有效的 `streamToken`，直接連事件串流（以 `?token=` 連線時允許跨網域，不需要 cookie）。
+
+```js
+// 自己的伺服器（Node.js）：代為呼叫 DropHere，金鑰只存在伺服器
+const DROPHERE = 'https://drophere.io';
+const KEY = process.env.DROPHERE_MCP_TOKEN;
+const drophere = (path, init = {}) =>
+  fetch(DROPHERE + path, { ...init, headers: { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' } }).then(r => r.json());
+
+app.get('/inbox', async (req, res) => res.json((await drophere('/api/v1/me/rooms/summary')).payload));
+app.post('/rooms/:id/read', async (req, res) =>
+  res.json((await drophere(`/api/v1/room/${req.params.id}/chat/read`, { method: 'POST', body: JSON.stringify({ seq: req.body.seq }) })).payload));
+```
+
+```js
+// 瀏覽器：打開時顯示摘要，之後以串流更新未讀數與來電
+const rooms = new Map();
+const render = () => {
+  const list = [...rooms.values()];
+  showUnreadBadge(list.reduce((sum, r) => sum + r.unread, 0));
+  showIncomingCalls(list.filter(r => r.call?.active && !r.call.joined && !r.call.startedBy?.me));
+};
+
+async function connect() {
+  const inbox = await fetch('/inbox').then(r => r.json());
+  rooms.clear();
+  inbox.rooms.forEach(r => rooms.set(r.room, r));
+  render();
+  const events = new EventSource(`https://drophere.io/api/v1/me/rooms/events?token=${inbox.streamToken}`);
+  events.onmessage = e => {
+    const ev = JSON.parse(e.data);
+    const room = rooms.get(ev.room);
+    if (ev.type === 'ready') { rooms.clear(); ev.rooms.forEach(r => rooms.set(r.room, r)); }
+    else if (ev.type === 'message' && room) Object.assign(room, { unread: ev.unread, latestSeq: ev.latestSeq, lastMessage: ev.message });
+    else if (ev.type === 'read' && room) Object.assign(room, { lastRead: ev.lastRead, unread: ev.unread });
+    else if ((ev.type === 'call-started' || ev.type === 'call-updated') && room) room.call = ev.call;
+    else if (ev.type === 'call-ended' && room) room.call = { active: false, participants: 0, startedAt: null, startedBy: null, joined: false };
+    else if (ev.type === 'room-added') rooms.set(ev.room.room, ev.room);
+    else if (ev.type === 'room-removed') rooms.delete(ev.room);
+    render();
+  };
+  // streamToken 一小時後失效、伺服器重新啟動時也會失效：連線錯誤時重新取得摘要與 token
+  events.onerror = () => { events.close(); setTimeout(connect, 3000); };
+}
+connect();
+
+// 使用者打開某間房並看到最新一則時
+await fetch(`/rooms/${roomId}/read`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seq: latestSeq }) });
+```
+
+在 DropHere 網站上（以 CAFECA 登入）則不需要金鑰：同網域的請求帶有登入 cookie，三個 API 都能直接呼叫。
