@@ -1444,6 +1444,19 @@ export default function DocEditor({ roomId, password, filename, createSource, ch
                 const sectionMeta = isSection ? (doc.sections[block.id] ?? { assignee: null, status: 'todo' as TSectionStatus }) : null;
                 const comments = commentCount(block.id);
                 const html = rendered[block.text]?.html;
+                const body = (
+                  <>
+                    {html !== undefined ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <pre className="whitespace-pre-wrap font-mono text-[13px] text-slate-400">{block.text}</pre>}
+                    {lock && (
+                      <span
+                        className="absolute -top-3 right-0 rounded-full px-2 py-0.5 font-sans text-[11px] font-semibold text-white shadow"
+                        style={{ background: colorOf(lock.memberId) }}
+                      >
+                        {lock.name} is editing
+                      </span>
+                    )}
+                  </>
+                );
                 return (
                   <div key={block.id} id={`dh-block-${block.id}`} className="group/block relative">
                     {sectionMeta && (
@@ -1476,36 +1489,41 @@ export default function DocEditor({ roomId, password, filename, createSource, ch
                     )}
                     {isEditing ? (
                       renderEditing()
-                    ) : (
+                    ) : me.canWrite ? (
+                      // Info: (20261208 - Luphia) 有寫入權時一律是按鈕：可編輯就開始編輯，被鎖住或未被指派時告訴對方原因
                       <div
                         className={`dh-block relative rounded-md ${editable ? 'cursor-text outline-offset-4 hover:outline hover:outline-1 hover:outline-slate-200' : ''}`}
                         style={lock ? { outline: `2px solid ${colorOf(lock.memberId)}`, outlineOffset: 4 } : undefined}
                         data-kind={kindOfText(block.text)}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={
+                          editable
+                            ? `Edit ${kindOfText(block.text)}`
+                            : lock
+                              ? `${kindOfText(block.text)}, ${lock.name} is editing`
+                              : `${kindOfText(block.text)}, only the assigned person can edit`
+                        }
                         onClick={e => {
-                          // Info: (20261118 - Luphia) 被鎖住或沒有權限時也回應，告訴對方原因
-                          if (!me.canWrite) return;
                           if ((e.target as HTMLElement).closest('a')) e.preventDefault();
                           startEditing(block.id);
                         }}
                         onKeyDown={e => {
-                          if (editable && (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                          if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
                             e.preventDefault();
                             startEditing(block.id);
                           }
                         }}
-                        role={editable ? 'button' : undefined}
-                        tabIndex={editable ? 0 : undefined}
-                        aria-label={editable ? `Edit ${kindOfText(block.text)}` : undefined}
                       >
-                        {html !== undefined ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <pre className="whitespace-pre-wrap font-mono text-[13px] text-slate-400">{block.text}</pre>}
-                        {lock && (
-                          <span
-                            className="absolute -top-3 right-0 rounded-full px-2 py-0.5 font-sans text-[11px] font-semibold text-white shadow"
-                            style={{ background: colorOf(lock.memberId) }}
-                          >
-                            {lock.name} is editing
-                          </span>
-                        )}
+                        {body}
+                      </div>
+                    ) : (
+                      <div
+                        className="dh-block relative rounded-md"
+                        style={lock ? { outline: `2px solid ${colorOf(lock.memberId)}`, outlineOffset: 4 } : undefined}
+                        data-kind={kindOfText(block.text)}
+                      >
+                        {body}
                       </div>
                     )}
                     {!isEditing && (
