@@ -20,18 +20,27 @@ export interface IAccountRecord {
   lastSeen: number;
 }
 
-let cache: Record<string, IAccountRecord> | null = null;
+// Info: (20261208 - Luphia) 依檔案修改時間重新讀取：S3 (Pages Router) 與其他路由分開打包，刪除帳戶後各自都要看到
+let cache: { mtimeMs: number; records: Record<string, IAccountRecord> } | null = null;
 let writing: Promise<unknown> = Promise.resolve();
 
 async function load(): Promise<Record<string, IAccountRecord>> {
-  if (cache) return cache;
+  let mtimeMs = -1;
+  try {
+    mtimeMs = (await fs.stat(ACCOUNTS_FILE)).mtimeMs;
+  } catch {
+    // Info: (20261208 - Luphia) 還沒有檔案
+  }
+  if (cache && cache.mtimeMs === mtimeMs) return cache.records;
+  let records: Record<string, IAccountRecord> = {};
   try {
     const parsed = JSON.parse(await fs.readFile(ACCOUNTS_FILE, 'utf-8'));
-    cache = parsed && typeof parsed === 'object' ? parsed : {};
+    records = parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
-    cache = {};
+    records = {};
   }
-  return cache as Record<string, IAccountRecord>;
+  cache = { mtimeMs, records };
+  return records;
 }
 
 async function save(records: Record<string, IAccountRecord>) {
@@ -39,6 +48,22 @@ async function save(records: Record<string, IAccountRecord>) {
   const tmp = `${ACCOUNTS_FILE}.${process.pid}.${Date.now()}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(records, null, 2));
   await fs.rename(tmp, ACCOUNTS_FILE);
+  cache = null;
+}
+
+// Info: (20261208 - Luphia) 刪除帳戶：移除帳戶紀錄 (之後無法再以 @代稱 找到)
+export async function forgetAccount(memberHash: string): Promise<IAccountRecord | null> {
+  let removed: IAccountRecord | null = null;
+  const task = async () => {
+    const records = { ...(await load()) };
+    removed = records[memberHash] ?? null;
+    if (!removed) return;
+    delete records[memberHash];
+    await save(records);
+  };
+  writing = writing.then(task, task);
+  await writing;
+  return removed;
 }
 
 // Info: (20261208 - Luphia) 一小時內看過且代稱沒變就不重寫檔案

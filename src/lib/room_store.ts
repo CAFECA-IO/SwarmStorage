@@ -884,3 +884,36 @@ export async function mergeMemberIntoAccount(keyHash: string, accountHash: strin
   }
   return { rooms, files };
 }
+
+/**
+ * Info: (20261208 - Luphia)
+ * 刪除帳戶：房間裡這個身分上傳的檔案保留，但上傳者代號換成無法對應回帳戶的新代號、移除代稱；
+ * 共筆文件的「最後編輯者」是這個代稱時也一併移除
+ */
+export async function anonymizeUploader(roomId: string, memberHash: string, replacementId: string, handle: string | null): Promise<number> {
+  const oldId = uploaderIdFor(roomId, memberHash);
+  if (!oldId) return 0;
+  const roomPath = roomPathOf(roomId);
+  const metadataFiles = [...(await walkMetadataFiles(roomPath)), ...(await walkMetadataFiles(path.join(roomPath, TRASH_DIR), false))];
+  let files = 0;
+  for (const file of metadataFiles) {
+    try {
+      const meta = JSON.parse(await fs.readFile(file, 'utf-8')) as TFileMetadata;
+      const mine = meta.uploaderId === oldId;
+      const edited = !!handle && meta.editedBy === `@${handle}`;
+      if (!mine && !edited) continue;
+      const next: TFileMetadata = { ...meta };
+      if (mine) {
+        next.uploaderId = replacementId;
+        next.uploaderName = null;
+      }
+      if (edited) next.editedBy = null;
+      await fs.writeFile(file, JSON.stringify(next, null, 2));
+      files += 1;
+    } catch (err) {
+      console.warn(`[Room] Anonymize failed for ${file}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  if (files) invalidateRoomFiles();
+  return files;
+}

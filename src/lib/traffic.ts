@@ -94,6 +94,24 @@ export function flushTraffic(): Promise<void> {
   return next;
 }
 
+// Info: (20261208 - Luphia) 刪除帳戶：移除這個身分的傳輸量 (members / owners)；房間的統計保留
+export function forgetTraffic(memberHash: string): Promise<void> {
+  delete state.pending.members[memberHash];
+  delete state.pending.owners[memberHash];
+  const task = async () => {
+    const stored = await readFile();
+    if (!stored.members[memberHash] && !stored.owners[memberHash]) return;
+    delete stored.members[memberHash];
+    delete stored.owners[memberHash];
+    const tmp = `${TRAFFIC_FILE}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(stored));
+    await fs.rename(tmp, TRAFFIC_FILE);
+  };
+  const next = state.writing.then(task, task);
+  state.writing = next.catch(() => undefined);
+  return next;
+}
+
 export interface ITrafficDay {
   day: string;
   up: number;

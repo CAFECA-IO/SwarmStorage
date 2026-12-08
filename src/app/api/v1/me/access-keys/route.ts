@@ -5,6 +5,7 @@ import { memberHashFromRequest } from '@/lib/room_access';
 import { sessionFromHeaders } from '@/lib/auth_session';
 import { createAccessKey, listAccessKeys } from '@/lib/access_keys';
 import { rememberAccount } from '@/lib/accounts';
+import { keyOwnerFromRequest, revokeKeys } from '@/lib/key_revocation';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,4 +44,15 @@ export async function POST(request: NextRequest) {
     console.error('[Access Keys] Create failed:', error instanceof Error ? error.message : error);
     return jsonFail(ApiCode.SERVER_ERROR, 'Internal Server Error');
   }
+}
+
+/**
+ * Info: (20261208 - Luphia) 處理 DELETE /api/v1/me/access-keys
+ * 撤銷這個身分的全部金鑰 (網站登入，或以其中任一把金鑰驗證)；以金鑰換到的 token 一併作廢
+ */
+export async function DELETE(request: NextRequest) {
+  const owner = await keyOwnerFromRequest(request);
+  if (!owner.ok) return jsonFail(ApiCode.UNAUTHORIZED, owner.message);
+  const removed = await revokeKeys(owner.memberHash, null);
+  return jsonOk({ revoked: removed }, removed.length ? 'Access keys revoked' : 'No access keys');
 }

@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
       write('retry: 3000\n\n');
       request.signal.addEventListener('abort', () => stop());
       try {
-        close = await openInbox(auth.memberHash, (event: TInboxEvent) => write(`data: ${JSON.stringify(event)}\n\n`));
+        close = await openInbox(auth.memberHash, (event: TInboxEvent) => write(`data: ${JSON.stringify(event)}\n\n`), { keyId: auth.keyId, close: () => stop() });
       } catch (err) {
         console.error('[Inbox] Stream failed:', err instanceof Error ? err.message : err);
         stop();

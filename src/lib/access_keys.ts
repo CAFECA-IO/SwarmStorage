@@ -141,12 +141,23 @@ export async function createAccessKey(
 }
 
 export async function revokeAccessKey(memberHash: string, accessKeyId: string): Promise<boolean> {
+  return (await revokeAccessKeys(memberHash, [accessKeyId])).length > 0;
+}
+
+/**
+ * Info: (20261208 - Luphia)
+ * 撤銷某個身分的金鑰：ids 為 null 時撤銷全部；紀錄直接移除 (不保留已撤銷狀態)
+ * 回傳實際撤銷的金鑰 ID (呼叫端再以 revokeKeySessions 收回它們換到的聊天 / 串流 token)
+ */
+export async function revokeAccessKeys(memberHash: string, ids: string[] | null): Promise<string[]> {
   return withLock(async () => {
     const records = await readRecords();
-    const next = records.filter(r => !(r.accessKeyId === accessKeyId && r.memberHash === memberHash));
-    if (next.length === records.length) return false;
-    await writeRecords(next);
-    return true;
+    const wanted = ids ? new Set(ids) : null;
+    const removed = records.filter(r => r.memberHash === memberHash && (!wanted || wanted.has(r.accessKeyId))).map(r => r.accessKeyId);
+    if (removed.length === 0) return [];
+    const gone = new Set(removed);
+    await writeRecords(records.filter(r => !gone.has(r.accessKeyId)));
+    return removed;
   });
 }
 

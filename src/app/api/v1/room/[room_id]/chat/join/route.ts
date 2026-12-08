@@ -27,17 +27,19 @@ export async function POST(
     let memberHash = memberHashFromRequest(request.headers);
     // Info: (20261108 - Luphia) 以 CAFECA 登入且同意提供代稱時，以代稱作為暱稱
     let handle = sessionFromHeaders(request.headers)?.handle ?? null;
+    let keyId: string | null = null;
     if (auth) {
       const key = auth.startsWith('Bearer ') ? await resolveBearerToken(auth.slice(7).trim()) : null;
       if (!key) return jsonFail(ApiCode.UNAUTHORIZED, 'Invalid or revoked access key');
       memberHash = key.memberHash;
       handle = key.handle;
+      keyId = key.accessKeyId;
     }
     const access = await checkRoomAccess(roomId, request.headers.get('x-room-password'), memberHash, clientIdFrom(request.headers), { allowService: true });
     if (!access.ok) return jsonFail(access.code, access.message);
     // Info: (20261120 - Luphia) 付費房：更新聊天推送的閘門 (重啟後第一個加入的人會建立)
     await refreshGate(roomId, access.config);
-    const { token, member, expiresAt } = issueChatToken(roomId, access.expiresAt, memberHash, handle);
+    const { token, member, expiresAt } = issueChatToken(roomId, access.expiresAt, memberHash, handle, keyId);
     // Info: (20261208 - Luphia) 記入這個身分的房間 (收件匣：未讀數、通話與即時推送)
     await rememberRoomJoin(memberHash, roomId, access.config).catch(err => console.warn('[Inbox] Remember join failed:', err instanceof Error ? err.message : err));
     return jsonOk({ token, ...member, expiresAt, online: onlineCount(roomId) }, 'OK', {

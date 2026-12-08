@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="960" viewBox="0 0 1000 960" role="img" aria-labelledby="title desc">
+<title id="title">Deleting a CAFECA user: revoking DropHere access and data</title>
+<desc id="desc">When a user is deleted on CAFECA, the CAFECA server calls DropHere with the user's own access key to delete the account (or only revoke the key), deletes its stored copy of the key only after success or 401, and can fall back to a signed server-to-server notification. DropHere revokes keys, tokens and sign-ins at once, deletes the user's CAFECA Rooms and grants, and keeps messages and files left in other rooms under a deleted user.</desc>
+<style>
+  text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",Helvetica,Arial,sans-serif}
+  .bg{fill:#ffffff}
+  .panel{fill:#f6f8fa;stroke:#d0d7de}
+  .box{fill:#ffffff;stroke:#afb8c1}
+  .t{fill:#1f2328}
+  .m{fill:#656d76}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .h1{font-size:20px;font-weight:700}
+  .h2{font-size:14px;font-weight:700}
+  .b{font-size:12.5px}
+  .s{font-size:11px}
+  .blue{fill:#ddf4ff;stroke:#0969da}
+  .blue-t{fill:#0550ae}
+  .amber{fill:#fff8c5;stroke:#bf8700}
+  .amber-t{fill:#7d4e00}
+  .purple{fill:#fbefff;stroke:#8250df}
+  .purple-t{fill:#6639ba}
+  .green{fill:#dafbe1;stroke:#1a7f37}
+  .green-t{fill:#116329}
+  .red{fill:#ffebe9;stroke:#cf222e}
+  .red-t{fill:#a40e26}
+  .line{stroke:#57606a;fill:none}
+  .life{stroke:#afb8c1;fill:none;stroke-dasharray:4 4}
+  .dash{stroke-dasharray:5 4}
+  .head{fill:#57606a}
+  .step{fill:#0969da}
+  .step-t{fill:#ffffff;font-weight:700}
+  @media (prefers-color-scheme: dark){
+    .bg{fill:#0d1117}
+    .panel{fill:#161b22;stroke:#30363d}
+    .box{fill:#0d1117;stroke:#484f58}
+    .t{fill:#e6edf3}
+    .m{fill:#8d96a0}
+    .blue{fill:#0c2d6b;stroke:#4493f8}
+    .blue-t{fill:#a5d6ff}
+    .amber{fill:#3b2300;stroke:#d29922}
+    .amber-t{fill:#f8e3a1}
+    .purple{fill:#271052;stroke:#a371f7}
+    .purple-t{fill:#e2c5ff}
+    .green{fill:#04260f;stroke:#3fb950}
+    .green-t{fill:#7ee787}
+    .red{fill:#3c0a0f;stroke:#f85149}
+    .red-t{fill:#ffa198}
+    .line{stroke:#8d96a0}
+    .life{stroke:#484f58}
+    .head{fill:#8d96a0}
+    .step{fill:#1f6feb}
+  }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" class="head"/>
+  </marker>
+</defs>
+<rect class="bg" width="1000" height="960" rx="12"/>
+<text x="32" y="44" class="t h1" text-anchor="start">CAFECA 刪除用戶：撤銷 DropHere 的存取與資料</text>
+<text x="32" y="66" class="m b" text-anchor="start">金鑰本身就能撤銷自己 · 成功或 401 之後才刪掉 CAFECA 保管的金鑰 · 沒有金鑰時改用帶簽章的平台通知</text>
+<rect x="80" y="86" width="240" height="50" rx="8" class="blue" />
+<text x="200" y="107" class="blue-t h2" text-anchor="middle">CAFECA 伺服器</text>
+<text x="200" y="125" class="blue-t s" text-anchor="middle">保管用戶的存取金鑰</text>
+<rect x="640" y="86" width="240" height="50" rx="8" class="green" />
+<text x="760" y="107" class="green-t h2" text-anchor="middle">DropHere</text>
+<text x="760" y="125" class="green-t s" text-anchor="middle">帳戶 API</text>
+<path d="M200,136 L200,520" class="life" stroke-width="1.6"/>
+<path d="M760,136 L760,520" class="life" stroke-width="1.6"/>
+<rect x="50" y="150" width="300" height="36" rx="8" class="amber" />
+<text x="200" y="173" class="amber-t b" text-anchor="middle">用戶在 CAFECA 刪除帳戶</text>
+<path d="M204,230 L754,230" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="222" cy="214" r="10" class="step"/>
+<text x="222" y="218" class="step-t s" text-anchor="middle">1</text>
+<text x="238" y="218" class="t b mono" text-anchor="start">DELETE /api/v1/me</text>
+<text x="238" y="246" class="m s" text-anchor="start">Bearer &lt;用戶的金鑰&gt; · { confirm: &quot;0x…&quot; }</text>
+<path d="M756,282 L206,282" class="line dash" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="216" y="270" class="t b mono" text-anchor="start">200（或 401：金鑰早已失效）</text>
+<rect x="50" y="306" width="300" height="52" rx="8" class="blue" />
+<text x="200" y="327" class="blue-t b" text-anchor="middle">2  刪除 CAFECA 保管的金鑰</text>
+<text x="200" y="345" class="blue-t s" text-anchor="middle">逾時、5xx → 保留金鑰並排入重試</text>
+<path d="M204,404 L754,404" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="222" cy="388" r="10" class="step"/>
+<text x="222" y="392" class="step-t s" text-anchor="middle">3</text>
+<text x="238" y="392" class="t b mono" text-anchor="start">POST /api/v1/integrations/cafeca/account-deleted</text>
+<text x="238" y="420" class="m s" text-anchor="start">沒有金鑰時 · body { account: &quot;0x…&quot; }</text>
+<text x="238" y="440" class="m s mono" text-anchor="start">X-Cafeca-Timestamp · X-Cafeca-Signature: sha256=HMAC</text>
+<path d="M756,480 L206,480" class="line dash" stroke-width="1.6" marker-end="url(#arr)"/>
+<text x="216" y="468" class="t b mono" text-anchor="start">200（重送：duplicate，不再執行）</text>
+<rect x="560" y="150" width="400" height="36" rx="8" class="green" />
+<text x="760" y="173" class="green-t s mono" text-anchor="middle">只撤銷金鑰：DELETE /api/v1/me/access-keys/current</text>
+<rect x="32" y="540" width="936" height="400" rx="10" class="panel" />
+<text x="48" y="564" class="t h2" text-anchor="start">DropHere 怎麼處理</text>
+<rect x="48" y="580" width="216" height="190" rx="8" class="red" />
+<text x="60" y="602" class="red-t h2" text-anchor="start">立即失效</text>
+<text x="60" y="626" class="red-t s" text-anchor="start">全部存取金鑰（紀錄直接移除）</text>
+<text x="60" y="646" class="red-t s" text-anchor="start">S3 預先簽章網址</text>
+<text x="60" y="666" class="red-t s" text-anchor="start">聊天 token，並離開通話</text>
+<text x="60" y="686" class="red-t s" text-anchor="start">收件匣串流與串流 token</text>
+<text x="60" y="706" class="red-t s" text-anchor="start">刪除前簽發的網站登入</text>
+<text x="60" y="726" class="red-t s" text-anchor="start">（30 天 session 不存伺服器，</text>
+<text x="60" y="746" class="red-t s" text-anchor="start">以刪除時間擋下）</text>
+<rect x="276" y="580" width="216" height="190" rx="8" class="amber" />
+<text x="288" y="602" class="amber-t h2" text-anchor="start">刪除</text>
+<text x="288" y="626" class="amber-t s" text-anchor="start">他的 CAFECA Room：</text>
+<text x="288" y="646" class="amber-t s" text-anchor="start">檔案、聊天、通話</text>
+<text x="288" y="666" class="amber-t s" text-anchor="start">別人 CAFECA Room 的授權名單</text>
+<text x="288" y="686" class="amber-t s" text-anchor="start">收件匣與已讀位置</text>
+<text x="288" y="706" class="amber-t s" text-anchor="start">傳輸量、通知</text>
+<text x="288" y="726" class="amber-t s" text-anchor="start">帳戶紀錄（@代稱找不到他）</text>
+<rect x="504" y="580" width="216" height="190" rx="8" class="blue" />
+<text x="516" y="602" class="blue-t h2" text-anchor="start">保留、移除代稱</text>
+<text x="516" y="626" class="blue-t s" text-anchor="start">別人房間裡的訊息：</text>
+<text x="516" y="646" class="blue-t s" text-anchor="start">暱稱改為 Deleted user</text>
+<text x="516" y="666" class="blue-t s" text-anchor="start">檔案：上傳者代號換新、</text>
+<text x="516" y="686" class="blue-t s" text-anchor="start">移除代稱與編輯者</text>
+<text x="516" y="706" class="blue-t s" text-anchor="start">付費房銷售紀錄：</text>
+<text x="516" y="726" class="blue-t s" text-anchor="start">移除買家代稱</text>
+<rect x="732" y="580" width="216" height="190" rx="8" class="purple" />
+<text x="744" y="602" class="purple-t h2" text-anchor="start">他的一般房間</text>
+<text x="744" y="626" class="purple-t s" text-anchor="start">不再有房主，到期照常清除</text>
+<text x="744" y="646" class="purple-t s" text-anchor="start">付費房停止新的銷售</text>
+<text x="744" y="666" class="purple-t s" text-anchor="start">（收款地址屬於已刪除帳戶）</text>
+<text x="744" y="686" class="purple-t s" text-anchor="start">已購買的人照常進房</text>
+<text x="744" y="706" class="purple-t s" text-anchor="start">帳務紀錄保留</text>
+<text x="48" y="800" class="t b" text-anchor="start">金鑰 API 也接受金鑰本身驗證：</text>
+<text x="48" y="822" class="t s mono" text-anchor="start">DELETE /api/v1/me/access-keys/current · /access-keys/{id} · /access-keys（全部）</text>
+<text x="48" y="850" class="m s" text-anchor="start">同一個地址之後重新登入 = 全新的帳戶：舊房間、舊檔案、舊訊息都不會再對應回來。</text>
+<text x="48" y="872" class="m s" text-anchor="start">帳戶刪除可重複執行（重試安全）；從未用過 DropHere 的帳戶也回成功。</text>
+<text x="48" y="894" class="m s" text-anchor="start">Bearer 無效時不會改用網站登入的身分，避免以為撤銷了其實沒有。</text>
+<text x="48" y="916" class="m s" text-anchor="start">平台通知：CAFECA_WEBHOOK_SECRET（≥ 32 字元）；時間差 5 分鐘內；未設定時回 404。</text>
+</svg>

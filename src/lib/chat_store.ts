@@ -153,6 +153,35 @@ export async function messagesBefore(roomId: string, before: number, limit: numb
   return { messages, hasMore: messages.length > 0 && messages[0].seq > oldestKept };
 }
 
+/**
+ * Info: (20261208 - Luphia)
+ * 刪除帳戶：這個身分在房間裡的訊息保留，但改為已刪除的使用者 (暱稱與代號都換掉，無法再對應回帳戶)
+ */
+export async function anonymizeAuthor(roomId: string, authorId: string, replacement: { authorId: string; nickname: string }): Promise<number> {
+  const room = roomOf(roomId);
+  await room.ready;
+  let changed = 0;
+  const swap = (m: IStoredMessage) => (m.authorId === authorId ? { ...m, authorId: replacement.authorId, nickname: replacement.nickname } : m);
+  room.recent = room.recent.map(swap);
+  room.writing = room.writing
+    .catch(() => undefined)
+    .then(async () => {
+      const file = fileOf(roomId);
+      const all = await readAll(roomId);
+      if (!all.some(m => m.authorId === authorId)) return;
+      const next = all.map(m => {
+        if (m.authorId !== authorId) return m;
+        changed += 1;
+        return swap(m);
+      });
+      const tmp = `${file}.${process.pid}.anon.tmp`;
+      await fs.writeFile(tmp, next.map(m => JSON.stringify(m)).join('\n') + '\n');
+      await fs.rename(tmp, file);
+    });
+  await room.writing;
+  return changed;
+}
+
 // Info: (20261205 - Luphia) 房間到期或刪除：清掉記憶體 (檔案隨房間目錄一起刪除)
 export function forgetRoomMessages(roomId: string) {
   rooms.delete(roomId);

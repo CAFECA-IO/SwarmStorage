@@ -7,6 +7,7 @@ DropHere 以 [CAFECA](https://github.com/CAFECA-IO/CAFECA) 帳戶作為跨裝置
 - [Room Chat 串接](#room-chat-串接)
 - [Video Calls 串接](#video-calls-串接)
 - [帳戶層級：未讀數、來電與即時推送](#帳戶層級未讀數來電與即時推送)
+- [刪除帳戶與撤銷金鑰](#刪除帳戶與撤銷金鑰)
 
 ## 以 CAFECA 登入
 
@@ -524,6 +525,7 @@ curl -s https://drophere.io/api/v1/me/rooms/summary -H "Authorization: Bearer $T
 | `call-ended` | `room`、`startedAt`、`endedAt`、`startedBy` |
 | `room-added` | `room`：新的房間摘要（被授權、建立房間、加入聊天） |
 | `room-removed` | `room`：房號（取消授權、房間刪除或到期、改了密碼） |
+| `revoked` | 連線所用的金鑰已撤銷，或帳戶已刪除；伺服器隨即關閉連線，不要重連 |
 
 通話的開始與結束由 LiveKit webhook 即時通知；伺服器沒有收到 webhook 時（例如剛重新啟動），摘要會直接向 LiveKit 查詢（快取 15 秒），但不會主動推送。
 
@@ -592,3 +594,106 @@ await fetch(`/rooms/${roomId}/read`, { method: 'POST', headers: { 'Content-Type'
 ```
 
 在 DropHere 網站上（以 CAFECA 登入）則不需要金鑰：同網域的請求帶有登入 cookie，三個 API 都能直接呼叫。
+
+## 刪除帳戶與撤銷金鑰
+
+CAFECA 刪除用戶時，DropHere 這邊也要跟著失效。存取金鑰由 CAFECA 代為保管時，CAFECA 只刪掉自己那一份並不夠，金鑰在 DropHere 仍然有效；因此金鑰本身就能撤銷自己，也能刪除整個帳戶。用戶沒有金鑰、或 CAFECA 已無法使用金鑰時，改由 CAFECA 伺服器送出帶簽章的通知。
+
+<p align="center">
+  <img src="documents/images/cafeca-deletion.svg" alt="CAFECA 刪除用戶的流程：CAFECA 伺服器先以用戶的金鑰呼叫 DELETE /api/v1/me，收到 200 或 401 後才刪除自己保管的金鑰，失敗則保留並重試；沒有金鑰時改送帶 HMAC 簽章的 account-deleted 通知。DropHere 立即撤銷金鑰、token 與網站登入，刪除用戶的 CAFECA Room 與授權，留在別人房間的訊息與檔案保留但移除代稱" width="100%" />
+</p>
+
+### 撤銷金鑰
+
+三個 API 都接受金鑰本身驗證（`Authorization: Bearer <MCP token>`），也接受網站登入；只能撤銷同一個帳戶的金鑰。
+
+| API | 說明 |
+| --- | --- |
+| `DELETE /api/v1/me/access-keys/current` | 撤銷這次請求所用的金鑰（只接受金鑰驗證）；外部服務只持有金鑰、不知道 ID 時用 |
+| `DELETE /api/v1/me/access-keys/{id}` | 撤銷指定的金鑰 |
+| `DELETE /api/v1/me/access-keys` | 撤銷這個帳戶的全部金鑰；回傳 `revoked`（金鑰 ID 清單） |
+
+```bash
+curl -X DELETE https://drophere.io/api/v1/me/access-keys/current \
+  -H "Authorization: Bearer $DROPHERE_MCP_TOKEN"
+# → 200 { "accessKeyId": "DH…" }；同一把金鑰再呼叫一次 → 401
+```
+
+撤銷之後：
+
+- S3、MCP、REST 每次請求都會重新查金鑰，立即失效；S3 預先簽章網址（最長 7 天）也一併失效。
+- 以這把金鑰換到的聊天 token 與收件匣 `streamToken` 一併作廢，正在連線的聊天串流收到 `error`、收件匣串流收到 `revoked` 後關閉；同一個身分在該房間已沒有其他連線時，也會被請出通話。以網站登入取得的 token 不受影響。
+- 金鑰紀錄直接移除，不保留「已撤銷」狀態。
+- `Authorization` 標頭無效時回 401，不會改用網站登入的身分，避免以為撤銷了其實沒有。
+
+### 刪除帳戶
+
+`DELETE /api/v1/me`，body `{ "confirm": "<帳戶地址 0x…>" }`（防止誤刪）。驗證方式為網站登入或這個帳戶的任一把金鑰。不可復原。
+
+```bash
+curl -X DELETE https://drophere.io/api/v1/me \
+  -H "Authorization: Bearer $DROPHERE_MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "confirm": "0x1234…abcd" }'
+# → 200 { "account": "0x…", "keys": 2, "serviceRooms": 3, "sharedRoomsLeft": 1,
+#         "ownedRoomsReleased": 1, "files": 12, "messages": 40, "purchases": 0 }
+```
+
+| 項目 | 處理方式 |
+| --- | --- |
+| 存取金鑰、聊天與串流 token | 全部撤銷，正在連線的聊天、收件匣與通話立即中斷 |
+| 網站登入 | 刪除前簽發的登入一律拒絕（登入 cookie 不存在伺服器，以刪除時間判斷） |
+| 他的 CAFECA Room | 立即刪除，包含檔案、聊天與通話 |
+| 別人的 CAFECA Room | 從授權名單移除 |
+| 留在其他房間的訊息 | 保留，暱稱改為 `Deleted user` |
+| 留在其他房間的檔案 | 保留，上傳者代號換成新的、移除代稱與「最後編輯者」 |
+| 他擁有的一般房間 | 不再有房主，到期後照常清除；付費房停止新的銷售（收款地址屬於已刪除的帳戶），已購買的人照常進房 |
+| 付費房的帳務 | 銷售紀錄保留，只移除買家代稱；他自己購買的進房權限移除 |
+| 收件匣、傳輸量、通知、帳戶紀錄 | 刪除；之後無法再以 `@代稱` 找到這個帳戶 |
+
+同一個地址之後重新登入，視為全新的帳戶：舊房間、舊檔案與舊訊息都不會再對應回來。刪除可以重複執行，已刪除或從未使用過 DropHere 的帳戶也回成功，CAFECA 重試是安全的。
+
+### CAFECA 端的流程
+
+1. 以該用戶的金鑰呼叫 `DELETE /api/v1/me`（或只撤銷金鑰：`DELETE /api/v1/me/access-keys/current`）。
+2. 收到 200，或 401（金鑰早已失效）之後，才刪除 CAFECA 保管的金鑰。
+3. 逾時或 5xx 時保留金鑰並排入重試；先刪掉金鑰就無法再撤銷。
+4. 沒有金鑰的用戶，改送下面的平台通知。
+
+### 平台通知
+
+用戶沒有金鑰、或 CAFECA 已無法使用金鑰時，由 CAFECA 伺服器通知 DropHere：
+
+```
+POST /api/v1/integrations/cafeca/account-deleted
+Content-Type: application/json
+X-Cafeca-Timestamp: 1796722640
+X-Cafeca-Signature: sha256=<hex>
+
+{ "account": "0x1234…abcd" }
+```
+
+- 簽章：`HMAC-SHA256(CAFECA_WEBHOOK_SECRET, "<X-Cafeca-Timestamp>.<原始 body>")`，以十六進位表示。
+- 時間與伺服器相差超過 5 分鐘時回 401。
+- 同一個簽章重送時回 200 `{ "duplicate": true }`，但不再執行，避免被重放而刪掉用戶重新登入後的新帳戶。
+- 處理內容與 `DELETE /api/v1/me` 相同。
+
+```js
+import { createHmac } from 'crypto';
+const body = JSON.stringify({ account });
+const ts = String(Math.floor(Date.now() / 1000));
+const sig = 'sha256=' + createHmac('sha256', process.env.DROPHERE_WEBHOOK_SECRET).update(`${ts}.${body}`).digest('hex');
+await fetch('https://drophere.io/api/v1/integrations/cafeca/account-deleted', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'X-Cafeca-Timestamp': ts, 'X-Cafeca-Signature': sig },
+  body,
+});
+```
+
+DropHere 伺服器設定：
+
+| 環境變數 | 說明 |
+| --- | --- |
+| `CAFECA_WEBHOOK_SECRET` | 與 CAFECA 共用的密鑰（至少 32 字元）；未設定時這個通知回 404 |
+
+已刪除帳戶的紀錄存於 `DROPHERE_DATA_DIR/revoked_accounts.json`（帳戶地址與刪除時間），用來拒絕刪除前簽發的登入；所有登入過期後（31 天）自動清除。

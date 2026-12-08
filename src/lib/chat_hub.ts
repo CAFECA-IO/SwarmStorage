@@ -113,6 +113,8 @@ interface IChatToken extends IChatMember {
   roomId: string;
   // Info: (20261106 - Luphia) 成員身分 (瀏覽器金鑰雜湊)，用於上傳權限判斷；未提供時為 null
   memberHash: string | null;
+  // Info: (20261208 - Luphia) 以存取金鑰加入時的金鑰 ID (撤銷金鑰時一併作廢)；網站登入或瀏覽器金鑰為 null
+  keyId: string | null;
   expiresAt: number;
   sentAt: number[];
 }
@@ -278,7 +280,8 @@ export function issueChatToken(
   roomId: string,
   roomExpiresAt: number | null,
   memberHash: string | null = null,
-  preferredNickname: string | null = null
+  preferredNickname: string | null = null,
+  keyId: string | null = null
 ): { token: string; member: IChatMember; expiresAt: number } {
   purgeExpiredTokens();
   const expiresAt = Math.min(roomExpiresAt ?? Number.POSITIVE_INFINITY, Date.now() + TOKEN_MAX_TTL_MS);
@@ -290,7 +293,7 @@ export function issueChatToken(
 
   const token = randomBytes(24).toString('base64url');
   const member: IChatMember = { memberId: randomUUID(), nickname };
-  state.tokens.set(token, { ...member, roomId, memberHash, expiresAt, sentAt: [] });
+  state.tokens.set(token, { ...member, roomId, memberHash, keyId, expiresAt, sentAt: [] });
   return { token, member, expiresAt };
 }
 
@@ -465,23 +468,43 @@ export function closeRoom(roomId: string) {
  * 收回不再有權限的成員 (CAFECA Room 取消授權)：作廢其聊天 token 並關閉連線 (通話入場憑證也需要聊天 token)
  */
 export function revokeChatMembers(roomId: string, stillAllowed: (memberHash: string | null) => boolean) {
+  revokeChatTokensWhere(token => token.roomId === roomId && !stillAllowed(token.memberHash), 'Your access to this room was removed');
+}
+
+/**
+ * Info: (20261208 - Luphia)
+ * 作廢符合條件的聊天 token 並關閉其連線 (撤銷存取金鑰、刪除帳戶)
+ * 回傳失去所有 token 的 (房間, 身分)：呼叫端據此請他離開通話 (同一身分還有其他有效 token 時不動)
+ */
+export function revokeChatTokensWhere(
+  match: (token: { roomId: string; memberHash: string | null; keyId: string | null }) => boolean,
+  message = 'Your access was revoked'
+): { roomId: string; memberHash: string }[] {
   const revoked = new Set<string>();
+  const touched = new Map<string, { roomId: string; memberHash: string }>();
   state.tokens.forEach((token, key) => {
-    if (token.roomId === roomId && !stillAllowed(token.memberHash)) {
-      state.tokens.delete(key);
-      revoked.add(key);
-    }
+    if (!match(token)) return;
+    state.tokens.delete(key);
+    revoked.add(key);
+    if (token.memberHash) touched.set(`${token.roomId}:${token.memberHash}`, { roomId: token.roomId, memberHash: token.memberHash });
   });
-  if (revoked.size === 0) return;
-  state.rooms.get(roomId)?.forEach(conn => {
-    if (!revoked.has(conn.token)) return;
-    try {
-      conn.send({ type: 'error', message: 'Your access to this room was removed' });
-      conn.close();
-    } catch {
-      // Info: (20261208 - Luphia) ignore
-    }
+  if (revoked.size === 0) return [];
+  state.rooms.forEach(conns =>
+    conns.forEach(conn => {
+      if (!revoked.has(conn.token)) return;
+      try {
+        conn.send({ type: 'error', message });
+        conn.close();
+      } catch {
+        // Info: (20261208 - Luphia) ignore
+      }
+    })
+  );
+  const stillPresent = new Set<string>();
+  state.tokens.forEach(token => {
+    if (token.memberHash) stillPresent.add(`${token.roomId}:${token.memberHash}`);
   });
+  return [...touched.entries()].filter(([k]) => !stillPresent.has(k)).map(([, v]) => v);
 }
 
 export function onlineCount(roomId: string): number {

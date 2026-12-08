@@ -62,12 +62,17 @@ export type TInboxEvent =
   | { type: 'call-updated'; room: string; call: ICallSummary }
   | { type: 'call-ended'; room: string; startedAt: number; endedAt: number; startedBy: { identity: string; name: string } }
   | { type: 'room-added'; room: IRoomSummary }
-  | { type: 'room-removed'; room: string };
+  | { type: 'room-removed'; room: string }
+  // Info: (20261208 - Luphia) 金鑰已撤銷或帳戶已刪除：伺服器隨即關閉連線，客戶端不應重連
+  | { type: 'revoked' };
 
 interface IListener {
   memberHash: string;
+  // Info: (20261208 - Luphia) 以存取金鑰 (或其串流 token) 連線時的金鑰 ID：撤銷金鑰時關閉
+  keyId: string | null;
   rooms: Set<string>;
   send: (event: TInboxEvent) => void;
+  close: () => void;
 }
 
 interface IInboxState {
@@ -75,7 +80,7 @@ interface IInboxState {
   writes: Map<string, Promise<unknown>>;
   listeners: Set<IListener>;
   calls: Map<string, ICallState>;
-  streamTokens: Map<string, { memberHash: string; expiresAt: number }>;
+  streamTokens: Map<string, { memberHash: string; keyId: string | null; expiresAt: number }>;
 }
 
 const globalForInbox = globalThis as unknown as { dropHereInbox?: IInboxState };
@@ -398,9 +403,13 @@ export async function refreshRoomMembers(roomId: string, extraHashes: string[] =
  * Info: (20261208 - Luphia)
  * 開始一條收件匣連線：先送 ready (全部房間的摘要)，之後推送事件；每分鐘重新確認房間清單
  */
-export async function openInbox(hash: string, send: (event: TInboxEvent) => void): Promise<() => void> {
+export async function openInbox(
+  hash: string,
+  send: (event: TInboxEvent) => void,
+  options: { keyId?: string | null; close?: () => void } = {}
+): Promise<() => void> {
   const rooms = await roomsOf(hash);
-  const listener: IListener = { memberHash: hash, rooms: new Set(rooms.map(r => r.id)), send };
+  const listener: IListener = { memberHash: hash, keyId: options.keyId ?? null, rooms: new Set(rooms.map(r => r.id)), send, close: options.close ?? (() => undefined) };
   const summaries: IRoomSummary[] = [];
   for (const room of rooms) summaries.push(await summarize(hash, room));
   send({ type: 'ready', rooms: summaries.sort(byActivity) });
@@ -413,22 +422,53 @@ export async function openInbox(hash: string, send: (event: TInboxEvent) => void
 }
 
 // Info: (20261208 - Luphia) 瀏覽器的 EventSource 不能帶標頭：摘要 API 發給一小時有效的串流 token
-export function issueStreamToken(hash: string): { token: string; expiresAt: number } {
+export function issueStreamToken(hash: string, keyId: string | null = null): { token: string; expiresAt: number } {
   const now = Date.now();
   state.streamTokens.forEach((v, k) => {
     if (v.expiresAt <= now) state.streamTokens.delete(k);
   });
   const token = randomBytes(24).toString('base64url');
   const expiresAt = now + STREAM_TOKEN_TTL_MS;
-  state.streamTokens.set(token, { memberHash: hash, expiresAt });
+  state.streamTokens.set(token, { memberHash: hash, keyId, expiresAt });
   return { token, expiresAt };
 }
 
-export function resolveStreamToken(token: string | null): string | null {
+export function resolveStreamToken(token: string | null): { memberHash: string; keyId: string | null } | null {
   if (!token) return null;
   const entry = state.streamTokens.get(token);
   if (!entry || entry.expiresAt <= Date.now()) return null;
-  return entry.memberHash;
+  return { memberHash: entry.memberHash, keyId: entry.keyId };
+}
+
+/**
+ * Info: (20261208 - Luphia)
+ * 撤銷金鑰或刪除帳戶：作廢符合條件的串流 token，並關閉符合條件的即時推送連線
+ */
+export function revokeInboxWhere(match: (entry: { memberHash: string; keyId: string | null }) => boolean): number {
+  let closed = 0;
+  state.streamTokens.forEach((v, k) => {
+    if (match(v)) state.streamTokens.delete(k);
+  });
+  [...state.listeners].forEach(listener => {
+    if (!match(listener)) return;
+    state.listeners.delete(listener);
+    closed += 1;
+    try {
+      listener.send({ type: 'revoked' });
+      listener.close();
+    } catch {
+      // Info: (20261208 - Luphia) 連線已關閉
+    }
+  });
+  return closed;
+}
+
+// Info: (20261208 - Luphia) 刪除帳戶：移除收件匣的房間清單與已讀位置
+export async function forgetInboxMember(hash: string) {
+  if (!isMemberHash(hash)) return;
+  await (state.writes.get(hash) ?? Promise.resolve());
+  state.files.delete(hash);
+  await fs.rm(fileOf(hash), { force: true });
 }
 
 // Info: (20261208 - Luphia) 以 CAFECA 登入合併身分時，瀏覽器身分的房間與已讀位置併入帳戶

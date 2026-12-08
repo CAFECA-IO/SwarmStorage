@@ -197,7 +197,10 @@ Open **API keys** (link on the home page, or the account menu when signed in) an
 |-----|-------------|
 | `GET /api/v1/me/access-keys` | Your keys (ID, name, created) |
 | `POST /api/v1/me/access-keys` | Create a key `{ name }`; returns `accessKeyId`, `secretAccessKey` and `mcpToken` once |
-| `DELETE /api/v1/me/access-keys/:id` | Revoke a key (takes effect immediately) |
+| `DELETE /api/v1/me/access-keys/:id` | Revoke a key (takes effect immediately); also accepts the key itself as `Authorization: Bearer <MCP token>` |
+| `DELETE /api/v1/me/access-keys/current` | Revoke the key used for this request (Bearer only) |
+| `DELETE /api/v1/me/access-keys` | Revoke all keys of this identity |
+| `DELETE /api/v1/me` | Delete this CAFECA account's data `{ confirm: "0x…" }` — see [CAFECA.md](CAFECA.md#刪除帳戶與撤銷金鑰) |
 
 Up to 10 keys per identity. Secrets are not stored: they are derived from a server master key (`ACCESS_KEY_SECRET`, or an auto-generated `access_key.secret` in `DROPHERE_DATA_DIR`). Replacing the master key revokes every key.
 

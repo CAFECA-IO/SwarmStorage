@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
     const auth = await inboxIdentity(request);
     if (!auth.ok) return jsonFail(ApiCode.UNAUTHORIZED, auth.message);
     const rooms = await inboxSummary(auth.memberHash);
-    const stream = issueStreamToken(auth.memberHash);
+    const stream = issueStreamToken(auth.memberHash, auth.keyId);
     return jsonOk(
       { rooms, unread: rooms.reduce((sum, r) => sum + r.unread, 0), streamToken: stream.token, streamTokenExpiresAt: stream.expiresAt, serverTime: Date.now() },
       'OK',
