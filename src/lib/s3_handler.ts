@@ -145,8 +145,11 @@ function baseHeaders(req: IReq, extra: Record<string, string> = {}): Headers {
 }
 
 function xmlResponse(req: IReq, body: string, status = 200, extra: Record<string, string> = {}): Response {
-  const headers = baseHeaders(req, { 'Content-Type': 'application/xml', ...extra });
-  return new Response(req.method === 'HEAD' ? null : `<?xml version="1.0" encoding="UTF-8"?>\n${body}`, { status, headers });
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n${body}`;
+  // Info: (20261208 - Luphia) XML 回應也帶 Content-Length (HEAD 不送內容，長度為 0)
+  const length = req.method === 'HEAD' ? 0 : Buffer.byteLength(xml, 'utf-8');
+  const headers = baseHeaders(req, { 'Content-Type': 'application/xml', 'Content-Length': String(length), ...extra });
+  return new Response(req.method === 'HEAD' ? null : xml, { status, headers });
 }
 
 const errorXml = (req: IReq, code: TS3Code, message: string) =>
@@ -159,7 +162,9 @@ function s3Error(req: IReq, code: TS3Code, message: string): Response {
 const fromObjectError = (req: IReq, err: IObjectError) => s3Error(req, err.code, err.message);
 
 function emptyResponse(req: IReq, status: number, extra: Record<string, string> = {}): Response {
-  return new Response(null, { status, headers: baseHeaders(req, extra) });
+  // Info: (20261208 - Luphia) 沒有內容的回應明確帶 Content-Length: 0 (HEAD 物件時由 extra 提供物件大小；204 / 304 不可帶)
+  const length: Record<string, string> = status === 204 || status === 304 ? {} : { 'Content-Length': '0' };
+  return new Response(null, { status, headers: baseHeaders(req, { ...length, ...extra }) });
 }
 
 /**

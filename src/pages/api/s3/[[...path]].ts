@@ -35,6 +35,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   const response = req.method === 'OPTIONS' ? s3Options() : await handleS3(toRequest(req));
   res.statusCode = response.status;
   response.headers.forEach((value, name) => res.setHeader(name, value));
+  /**
+   * Info: (20261208 - Luphia)
+   * 保留 Content-Length：Next.js 內建的 gzip 與 CDN (Cloudflare) 會壓縮回應並改成 chunked，
+   * S3 用戶端拿不到物件大小、下載內容也會被改變；Cache-Control: no-transform 讓兩者都不轉換內容
+   */
+  const cacheControl = String(res.getHeader('cache-control') ?? '');
+  if (!/(^|,)\s*no-transform\s*(,|$)/i.test(cacheControl)) res.setHeader('Cache-Control', cacheControl ? `${cacheControl}, no-transform` : 'no-transform');
   if (!response.body || req.method === 'HEAD') {
     res.end();
     return;
