@@ -2,7 +2,7 @@ import type { NextRequest } from 'next/server';
 import { name as packageName, version as packageVersion } from '@/package';
 import { resolveAccessKey, resolveBearerToken, type IAccessKeyRecord } from '@/lib/access_keys';
 import { createRoom, getRoomSettings, isValidFilename, listRooms, RETENTION_MINUTES } from '@/lib/room_store';
-import { clientIdFrom, isServiceRoom, isServiceRoomId, isValidRoomId } from '@/lib/room_access';
+import { canManageFiles, clientIdFrom, isServiceRoom, isServiceRoomId, isValidRoomId } from '@/lib/room_access';
 import { createServiceRoom, deleteServiceRoom, getOwnedServiceRoom, listServiceRooms, serviceQuotaBytes, serviceUsedBytes, updateServiceRoom } from '@/lib/service_rooms';
 import { isAccountMember } from '@/lib/accounts';
 import { recordTraffic } from '@/lib/traffic';
@@ -110,9 +110,21 @@ export const TOOLS = [
   },
   {
     name: 'share_room',
-    title: 'Share a service room for reading',
-    description: 'Let other CAFECA accounts read one of your service rooms (with their own access keys), or stop sharing. Returns the current list.',
-    inputSchema: { type: 'object', properties: { room: serviceRoomProp, add: accountsProp, remove: accountsProp }, required: ['room'] },
+    title: 'Share a service room',
+    description:
+      'Let other CAFECA accounts use one of your service rooms with their own access keys, or stop sharing. ' +
+      'access "read" lets them list and download; "write" also lets them upload, overwrite and delete files (not delete the room or change sharing). ' +
+      'Adding an account that is already shared changes its access. Returns the current list.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        room: serviceRoomProp,
+        add: accountsProp,
+        access: { type: 'string', enum: ['read', 'write'], description: 'Access for the accounts in add. Default read' },
+        remove: accountsProp,
+      },
+      required: ['room'],
+    },
   },
   {
     name: 'delete_room',
@@ -267,6 +279,7 @@ async function runTool(name: string, args: Record<string, unknown>, ctx: IToolCo
         service: true,
         owner: r.owner,
         sharedBy: r.owner ? null : r.ownerName,
+        access: r.access,
         fileCount: r.fileCount,
         totalBytes: r.usedBytes,
         expiresAt: null,
@@ -310,9 +323,14 @@ async function runTool(name: string, args: Record<string, unknown>, ctx: IToolCo
     }
     case 'share_room': {
       const key = await requireAccountKey(ctx);
-      const updated = await updateServiceRoom(serviceRoomArg(args), key.memberHash, { addReaders: args.add, removeReaders: args.remove });
+      const write = args.access === 'write';
+      const updated = await updateServiceRoom(serviceRoomArg(args), key.memberHash, {
+        addReaders: write ? undefined : args.add,
+        addWriters: write ? args.add : undefined,
+        removeReaders: args.remove,
+      });
       if ('error' in updated) throw new ToolError(updated.error);
-      return result({ room: updated.id, readers: (updated.readers ?? []).map(r => ({ account: r.account, handle: r.handle, addedAt: iso(r.addedAt) })) });
+      return result({ room: updated.id, readers: (updated.readers ?? []).map(r => ({ account: r.account, handle: r.handle, access: r.access ?? 'read', addedAt: iso(r.addedAt) })) });
     }
     case 'delete_room': {
       const key = requireKey(ctx);
@@ -333,13 +351,13 @@ async function runTool(name: string, args: Record<string, unknown>, ctx: IToolCo
           service: true,
           owner: r.isOwner,
           sharedBy: r.isOwner ? null : (r.config.ownerName ?? null),
-          canUpload: r.isOwner,
+          canUpload: canManageFiles(r.config, memberHash),
           expiresAt: null,
           fileCount: files.length,
           usedBytes: usedBytesOf(files),
           accountUsedBytes: account?.usedBytes ?? null,
           accountQuotaBytes: r.isOwner ? serviceQuotaBytes() : null,
-          readers: mine ? (mine.readers ?? []).map(x => ({ account: x.account, handle: x.handle, addedAt: iso(x.addedAt) })) : null,
+          readers: mine ? (mine.readers ?? []).map(x => ({ account: x.account, handle: x.handle, access: x.access ?? 'read', addedAt: iso(x.addedAt) })) : null,
           s3: `${s3Endpoint(ctx)}/${r.roomId}`,
         });
       }
@@ -479,7 +497,7 @@ const INSTRUCTIONS =
   'Use list_rooms or create_room to find a room, list_files and read_file to read, write_file and delete_file to change files, ' +
   'and get_file_url for large files. Rooms expire; get_room shows when. ' +
   'For storage used by a service or app, create_service_room makes a room with a 16-character ID that never expires and is private to your account; ' +
-  'share it for reading with share_room and remove it with delete_room.';
+  'share it with other accounts for reading or writing with share_room and remove it with delete_room.';
 
 async function handleMessage(message: IJsonRpcMessage, ctx: IToolContext): Promise<object | null> {
   if (!message || typeof message !== 'object' || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {

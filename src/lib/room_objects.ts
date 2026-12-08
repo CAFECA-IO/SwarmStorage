@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { canUpload, checkRoomAccess, isServiceRoom, uploaderIdFor, type IRoomConfig } from '@/lib/room_access';
+import { canManageFiles, canUpload, checkRoomAccess, isServiceRoom, uploaderIdFor, type IRoomConfig } from '@/lib/room_access';
 import { serviceQuotaBytes, serviceUsedBytes } from '@/lib/service_rooms';
 import {
   commitObjectMetadata,
@@ -327,7 +327,8 @@ export async function checkWrite(ctx: IRoomContext, key: string, size: number): 
   if (size > MAX_OBJECT_SIZE) return fail('EntityTooLarge', 'Your proposed upload exceeds the maximum allowed object size (5 TB)');
   const existing = await readFileMetadata(ctx.roomPath, key);
   if (existing) {
-    if (!ctx.isOwner && !isUploaderOf(ctx, existing)) return fail('AccessDenied', 'Only the uploader or the room owner can overwrite this file');
+    // Info: (20261208 - Luphia) 服務房間以目前的授權為準，不看是誰上傳的
+    if (!canManageFiles(ctx.config, ctx.memberHash) && (isServiceRoom(ctx.config) || !isUploaderOf(ctx, existing))) return fail('AccessDenied', 'Only the uploader or the room owner can overwrite this file');
   } else if (!canUpload(ctx.config, ctx.memberHash)) {
     return fail('AccessDenied', 'Only the room owner can upload to this room');
   }

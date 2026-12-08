@@ -2,6 +2,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import {
   ROOM_BASE_DIR,
+  canManageFiles,
   canUpload,
   hashPassword,
   isRoomOwner,
@@ -668,7 +669,8 @@ export async function deleteFile(
     return { ok: false, status: 'not_found', message: 'File not found' };
   }
   const myId = uploaderIdFor(roomId, memberHash);
-  const allowed = isRoomOwner(config, memberHash) || (!!myId && metadata.uploaderId === myId);
+  // Info: (20261208 - Luphia) 服務房間沒有「上傳者可刪自己的檔案」：權限以目前的授權為準 (改為唯讀後不能再刪)
+  const allowed = canManageFiles(config, memberHash) || (!isServiceRoom(config) && !!myId && metadata.uploaderId === myId);
   if (!allowed) return { ok: false, status: 'forbidden', message: 'Only the uploader or the room owner can delete this file' };
 
   const undoUntil = Date.now() + DELETE_UNDO_MS;
@@ -706,7 +708,8 @@ export async function restoreFile(
     return { ok: false, status: 'not_found', message: 'Nothing to restore' };
   }
   const myId = uploaderIdFor(roomId, memberHash);
-  const allowed = isRoomOwner(config, memberHash) || (!!myId && metadata.uploaderId === myId);
+  // Info: (20261208 - Luphia) 服務房間沒有「上傳者可刪自己的檔案」：權限以目前的授權為準 (改為唯讀後不能再刪)
+  const allowed = canManageFiles(config, memberHash) || (!isServiceRoom(config) && !!myId && metadata.uploaderId === myId);
   if (!allowed) return { ok: false, status: 'forbidden', message: 'Only the person who deleted this file can restore it' };
   if (await exists(metadataPathOf(roomPath, filename))) return { ok: false, status: 'conflict', message: 'A file with this name already exists' };
 

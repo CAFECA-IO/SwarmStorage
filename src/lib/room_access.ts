@@ -45,11 +45,14 @@ export interface IRoomConfig {
   ownerName?: string | null;
 }
 
-// Info: (20261208 - Luphia) 服務房間授權讀取的 CAFECA 帳戶
+// Info: (20261208 - Luphia) 服務房間授權的 CAFECA 帳戶：read 只能讀；write 可上傳、覆寫、刪除檔案 (不能刪房間或改授權)
+export type TRoomAccess = 'read' | 'write';
 export interface IRoomReader {
   account: string;
   handle: string | null;
   addedAt: number;
+  // Info: (20261208 - Luphia) 舊資料沒有此欄位時視為 read
+  access?: TRoomAccess;
 }
 
 export interface IRoomPaidConfig {
@@ -103,12 +106,19 @@ export const uploaderIdFor = (roomId: string, memberHash: string | null): string
 export const isRoomOwner = (config: IRoomConfig, memberHash: string | null): boolean =>
   !!config.ownerHash && !!memberHash && config.ownerHash === memberHash;
 
-export const canUpload = (config: IRoomConfig, memberHash: string | null): boolean =>
-  config.uploadPolicy !== 'owner' || isRoomOwner(config, memberHash);
-
-// Info: (20261208 - Luphia) 服務房間的讀取權：房主或授權的帳戶；一般房間不限
+// Info: (20261208 - Luphia) 服務房間的授權：讀取 (任何授權) 與寫入 (access = write)
 export const isRoomReader = (config: IRoomConfig, memberHash: string | null): boolean =>
   !!memberHash && (config.readers ?? []).some(r => accountMemberHash(r.account) === memberHash);
+
+export const isRoomWriter = (config: IRoomConfig, memberHash: string | null): boolean =>
+  !!memberHash && (config.readers ?? []).some(r => r.access === 'write' && accountMemberHash(r.account) === memberHash);
+
+// Info: (20261208 - Luphia) 可以管理所有檔案 (覆寫、刪除他人上傳的檔案)：房主，或服務房間授權寫入的帳戶
+export const canManageFiles = (config: IRoomConfig, memberHash: string | null): boolean =>
+  isRoomOwner(config, memberHash) || (config.kind === 'service' && isRoomWriter(config, memberHash));
+
+export const canUpload = (config: IRoomConfig, memberHash: string | null): boolean =>
+  config.uploadPolicy !== 'owner' || canManageFiles(config, memberHash);
 
 export const canReadRoom = (config: IRoomConfig, memberHash: string | null): boolean =>
   !isServiceRoom(config) || isRoomOwner(config, memberHash) || isRoomReader(config, memberHash);

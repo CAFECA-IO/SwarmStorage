@@ -26,7 +26,8 @@ export async function GET(request: NextRequest, { params }: TParams) {
 
 /**
  * Info: (20261208 - Luphia) PATCH /api/v1/me/service-rooms/[room_id]
- * body: { name?, addReaders?: string[], removeReaders?: string[] } (0x 地址或 @代稱)
+ * body: { name?, addReaders?: string[], addWriters?: string[], removeReaders?: string[] } (0x 地址或 @代稱)
+ * 已在名單中的帳戶加到另一邊即改變權限 (read ↔ write)
  */
 export async function PATCH(request: NextRequest, { params }: TParams) {
   const auth = await accountFromRequest(request);
@@ -37,7 +38,7 @@ export async function PATCH(request: NextRequest, { params }: TParams) {
   } catch {
     return jsonFail(ApiCode.VALIDATION_ERROR, 'Invalid JSON body');
   }
-  const updated = await updateServiceRoom((await params).room_id, auth.memberHash, { name: body.name, addReaders: body.addReaders, removeReaders: body.removeReaders });
+  const updated = await updateServiceRoom((await params).room_id, auth.memberHash, { name: body.name, addReaders: body.addReaders, addWriters: body.addWriters, removeReaders: body.removeReaders });
   if ('error' in updated) return failOf(updated);
   return jsonOk(updated, 'Room updated', NO_STORE);
 }

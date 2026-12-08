@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 import { jsonOk, jsonFail } from '@/lib/response';
 import { ApiCode } from '@/lib/status';
 import { IPFS_API_URL } from '@/lib/server_env';
-import { canUpload, checkRoomAccess, clientIdFrom, isServiceRoom, isRoomOwner, memberHashFromRequest } from '@/lib/room_access';
+import { canManageFiles, canUpload, checkRoomAccess, clientIdFrom, isServiceRoom, memberHashFromRequest } from '@/lib/room_access';
 import { hasContentAccess } from '@/lib/room_paid';
 import { recordTraffic } from '@/lib/traffic';
 
@@ -32,7 +32,7 @@ const MAX_SHARD_BYTES = 4 * 1024 * 1024 + 64 * 1024;
 /**
  * Info: (20251022 - Luphia) 處理 POST /api/v1/file 請求
  * Info: (20261208 - Luphia) 必須帶 ?room=房號 (與成員身分、房間密碼)：
- * 能上傳的人 (上傳新檔) 或看得到內容的人 (修復時重新存入遺失的分片)；服務房間只限房主。
+ * 能上傳的人 (上傳新檔) 或看得到內容的人 (修復時重新存入遺失的分片)；服務房間只限房主與授權寫入的帳戶。
  * 過去任何人都能把資料存進儲存節點
  */
 export async function POST(request: NextRequest) {
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest) {
     const allowed =
       !!memberHash &&
       (isServiceRoom(access.config)
-        ? isRoomOwner(access.config, memberHash)
+        ? canManageFiles(access.config, memberHash)
         : canUpload(access.config, memberHash) || (await hasContentAccess(access.roomPath, access.config, memberHash)));
     if (!allowed) return jsonFail(ApiCode.FORBIDDEN, 'You cannot store files in this room', { headers: corsHeaders });
     const declared = Number(request.headers.get('content-length'));

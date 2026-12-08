@@ -5,12 +5,14 @@ import {
   ROOM_BASE_DIR,
   isRoomOwner,
   isRoomReader,
+  isRoomWriter,
   isServiceRoom,
   isServiceRoomId,
   readRoomConfig,
   writeRoomConfig,
   type IRoomConfig,
   type IRoomReader,
+  type TRoomAccess,
 } from '@/lib/room_access';
 import { listRoomFiles, releaseShards, roomShardCids, sanitizeRoomName, invalidateRoomFiles } from '@/lib/room_store';
 import { closeRoom } from '@/lib/chat_hub';
@@ -26,7 +28,7 @@ import { resolveAccount } from '@/lib/accounts';
  * 服務房間 (給外部服務透過 S3 / MCP / API 使用)：
  * - 房號為 8 bytes 隨機 hex (16 字元小寫)，可由建立者指定；只有 CAFECA 帳戶能建立 (由呼叫端檢查)
  * - 沒有保存期限，房主主動刪除；不在首頁清單與房間頁出現 (網頁路由只接受 6 位數房號)
- * - 只有房主寫入；房主可授權指定的 CAFECA 帳戶讀取，其他人一律視為不存在
+ * - 房主可授權指定的 CAFECA 帳戶讀取或寫入 (寫入 = 上傳、覆寫、刪除檔案；刪房間與授權只限房主)，其他人一律視為不存在
  * - 容量以帳戶計算：所有服務房間合計 SERVICE_ROOM_QUOTA_GB (預設 10 GB)，最多 SERVICE_ROOM_MAX 個 (預設 100)
  */
 
@@ -41,6 +43,8 @@ export interface IServiceRoomSummary {
   id: string;
   name: string;
   owner: boolean;
+  // Info: (20261208 - Luphia) 請求者在這個房間的權限
+  access: 'owner' | TRoomAccess;
   ownerName: string | null;
   fileCount: number;
   usedBytes: number;
@@ -84,12 +88,13 @@ async function summaryOf(entry: IServiceRoomEntry, memberHash: string): Promise<
     id: entry.id,
     name: entry.config.name?.trim() || entry.id,
     owner,
+    access: owner ? 'owner' : isRoomWriter(entry.config, memberHash) ? 'write' : 'read',
     ownerName: entry.config.ownerName ?? null,
     fileCount: files.length,
     usedBytes: files.reduce((sum, f) => sum + (typeof f.originalFileSize === 'number' ? f.originalFileSize : 0), 0),
     createdAt: entry.config.createdAt ?? null,
     lastWriteAt: lastWriteAt || null,
-    readers: owner ? (entry.config.readers ?? []) : null,
+    readers: owner ? (entry.config.readers ?? []).map(r => ({ ...r, access: r.access ?? 'read' })) : null,
   };
 }
 
@@ -211,12 +216,12 @@ export async function deleteServiceRoom(roomId: string, memberHash: string, requ
 export async function updateServiceRoom(
   roomId: string,
   memberHash: string,
-  patch: { name?: unknown; addReaders?: unknown; removeReaders?: unknown }
+  patch: { name?: unknown; addReaders?: unknown; addWriters?: unknown; removeReaders?: unknown }
 ): Promise<IServiceRoomSummary | TServiceError> {
   return withRoomLock(roomId, async () => {
     const entry = await ownedServiceRoom(roomId, memberHash);
     if (!entry) return { error: 'Room not found', code: 'not_found' as const };
-    const next: IRoomConfig = { ...entry.config, readers: [...(entry.config.readers ?? [])] };
+    const next: IRoomConfig = { ...entry.config, readers: (entry.config.readers ?? []).map(r => ({ ...r })) };
     if (patch.name !== undefined) next.name = sanitizeRoomName(patch.name) || undefined;
 
     const list = (value: unknown) => (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]);
@@ -225,7 +230,9 @@ export async function updateServiceRoom(
       const target = found?.account ?? (typeof input === 'string' ? input.trim().toLowerCase() : '');
       next.readers = next.readers!.filter(r => r.account !== target && (!found || r.account !== found.account));
     }
-    for (const input of list(patch.addReaders)) {
+    // Info: (20261208 - Luphia) 已在名單中的帳戶再加入時改為新的權限 (read ↔ write)
+    const additions: [unknown, TRoomAccess][] = [...list(patch.addReaders).map(i => [i, 'read'] as [unknown, TRoomAccess]), ...list(patch.addWriters).map(i => [i, 'write'] as [unknown, TRoomAccess])];
+    for (const [input, access] of additions) {
       const found = await resolveAccount(input);
       if (!found) {
         return {
@@ -235,8 +242,10 @@ export async function updateServiceRoom(
       }
       if (accountMemberHash(found.account) === memberHash) return { error: 'You already own this room', code: 'invalid' as const };
       const existing = next.readers!.find(r => r.account === found.account);
-      if (existing) existing.handle = found.handle ?? existing.handle;
-      else next.readers!.push({ account: found.account, handle: found.handle, addedAt: Date.now() });
+      if (existing) {
+        existing.handle = found.handle ?? existing.handle;
+        existing.access = access;
+      } else next.readers!.push({ account: found.account, handle: found.handle, addedAt: Date.now(), access });
     }
     if (next.readers!.length > MAX_ROOM_READERS) return { error: `A room can be shared with up to ${MAX_ROOM_READERS} accounts`, code: 'limit' as const };
     await writeRoomConfig(entry.roomPath, next);

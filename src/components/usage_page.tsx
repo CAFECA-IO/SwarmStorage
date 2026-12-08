@@ -252,6 +252,7 @@ function ServiceRoomRow({
 }) {
   const [sharing, setSharing] = useState(false);
   const [input, setInput] = useState('');
+  const [access, setAccess] = useState<'read' | 'write'>('read');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -326,7 +327,7 @@ function ServiceRoomRow({
       {sharing && (
         <div className="flex flex-col gap-3 border-t border-white/10 pt-3">
           <p className="text-xs leading-5 text-slate-400">
-            Accounts you add can list and download files with their own access keys. Only you can upload or delete.
+            Accounts you add use their own access keys. Read: list and download. Write: also upload, overwrite and delete files. Only you can delete the room or change sharing; their files count against your storage.
           </p>
           {readers.length === 0 && <p className="text-xs text-slate-500">Not shared with anyone.</p>}
           {readers.length > 0 && (
@@ -337,6 +338,19 @@ function ServiceRoomRow({
                     {r.handle && <span className="mr-2 font-semibold text-slate-200">@{r.handle}</span>}
                     <span className="font-mono break-all text-slate-400">{r.account}</span>
                   </span>
+                  <label className="sr-only" htmlFor={`access-${room.id}-${r.account}`}>
+                    Access for {r.handle ? `@${r.handle}` : r.account}
+                  </label>
+                  <select
+                    id={`access-${room.id}-${r.account}`}
+                    value={r.access ?? 'read'}
+                    disabled={busy}
+                    onChange={e => change(e.target.value === 'write' ? { addWriters: [r.account] } : { addReaders: [r.account] })}
+                    className="h-7 shrink-0 rounded-md border border-white/10 bg-[#0B1222] px-1.5 text-xs text-slate-200 disabled:opacity-60"
+                  >
+                    <option value="read">Read</option>
+                    <option value="write">Write</option>
+                  </select>
                   <button
                     type="button"
                     disabled={busy}
@@ -353,7 +367,7 @@ function ServiceRoomRow({
             <form
               onSubmit={e => {
                 e.preventDefault();
-                if (input.trim()) change({ addReaders: [input.trim()] });
+                if (input.trim()) change(access === 'write' ? { addWriters: [input.trim()] } : { addReaders: [input.trim()] });
               }}
               className="flex flex-col gap-2 sm:flex-row"
             >
@@ -368,8 +382,20 @@ function ServiceRoomRow({
                 placeholder="0x account address or @handle"
                 className="h-9 min-w-0 flex-1 rounded-lg border border-white/10 bg-slate-950 px-3 font-mono text-xs text-slate-100 placeholder:font-sans placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
               />
+              <label className="sr-only" htmlFor={`new-access-${room.id}`}>
+                Access for the new account
+              </label>
+              <select
+                id={`new-access-${room.id}`}
+                value={access}
+                onChange={e => setAccess(e.target.value === 'write' ? 'write' : 'read')}
+                className="h-9 rounded-lg border border-white/10 bg-slate-950 px-2 text-xs text-slate-200"
+              >
+                <option value="read">Read</option>
+                <option value="write">Write</option>
+              </select>
               <button type="submit" disabled={busy || !input.trim()} className="h-9 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-60">
-                {busy ? 'Saving…' : 'Add reader'}
+                {busy ? 'Saving…' : 'Share'}
               </button>
             </form>
           )}
@@ -677,7 +703,7 @@ export default function UsagePage() {
 
               {report.service.shared.length > 0 && (
                 <div className="flex flex-col gap-2">
-                  <span className="text-xs font-semibold text-slate-300">Shared with you (read only)</span>
+                  <span className="text-xs font-semibold text-slate-300">Shared with you</span>
                   <ul className="flex flex-col gap-2">
                     {report.service.shared.map(room => (
                       <li key={room.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-white/10 bg-[#0B1222] px-4 py-3 text-xs text-slate-400">
@@ -688,6 +714,7 @@ export default function UsagePage() {
                           {room.fileCount} files · {formatSize(room.usedBytes)}
                         </span>
                         {room.ownerName && <span>from @{room.ownerName}</span>}
+                        <Badge tone={room.access === 'write' ? 'amber' : 'slate'}>{room.access === 'write' ? 'Can write' : 'Read only'}</Badge>
                       </li>
                     ))}
                   </ul>
