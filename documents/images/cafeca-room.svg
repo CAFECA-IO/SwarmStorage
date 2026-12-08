@@ -1,0 +1,189 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="924" viewBox="0 0 1000 924" role="img" aria-labelledby="title desc">
+<title id="title">CAFECA Room</title>
+<desc id="desc">A CAFECA Room is private storage for external services: a 16-character hex ID, no expiry, hidden from the site. The owner and accounts given read or write access use their own access keys through S3, MCP or the REST API; everyone else gets &quot;not found&quot;. Storage counts against the owner account (10 GB, 100 rooms by default); files are stored as Reed-Solomon shards on IPFS.</desc>
+<style>
+  text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",Helvetica,Arial,sans-serif}
+  .bg{fill:#ffffff}
+  .panel{fill:#f6f8fa;stroke:#d0d7de}
+  .box{fill:#ffffff;stroke:#afb8c1}
+  .t{fill:#1f2328}
+  .m{fill:#656d76}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .h1{font-size:20px;font-weight:700}
+  .h2{font-size:14px;font-weight:700}
+  .b{font-size:12.5px}
+  .s{font-size:11px}
+  .blue{fill:#ddf4ff;stroke:#0969da}
+  .blue-t{fill:#0550ae}
+  .amber{fill:#fff8c5;stroke:#bf8700}
+  .amber-t{fill:#7d4e00}
+  .purple{fill:#fbefff;stroke:#8250df}
+  .purple-t{fill:#6639ba}
+  .green{fill:#dafbe1;stroke:#1a7f37}
+  .green-t{fill:#116329}
+  .red{fill:#ffebe9;stroke:#cf222e}
+  .red-t{fill:#a40e26}
+  .line{stroke:#57606a;fill:none}
+  .life{stroke:#afb8c1;fill:none;stroke-dasharray:4 4}
+  .dash{stroke-dasharray:5 4}
+  .head{fill:#57606a}
+  .step{fill:#0969da}
+  .step-t{fill:#ffffff;font-weight:700}
+  @media (prefers-color-scheme: dark){
+    .bg{fill:#0d1117}
+    .panel{fill:#161b22;stroke:#30363d}
+    .box{fill:#0d1117;stroke:#484f58}
+    .t{fill:#e6edf3}
+    .m{fill:#8d96a0}
+    .blue{fill:#0c2d6b;stroke:#4493f8}
+    .blue-t{fill:#a5d6ff}
+    .amber{fill:#3b2300;stroke:#d29922}
+    .amber-t{fill:#f8e3a1}
+    .purple{fill:#271052;stroke:#a371f7}
+    .purple-t{fill:#e2c5ff}
+    .green{fill:#04260f;stroke:#3fb950}
+    .green-t{fill:#7ee787}
+    .red{fill:#3c0a0f;stroke:#f85149}
+    .red-t{fill:#ffa198}
+    .line{stroke:#8d96a0}
+    .life{stroke:#484f58}
+    .head{fill:#8d96a0}
+    .step{fill:#1f6feb}
+  }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" class="head"/>
+  </marker>
+</defs>
+<rect class="bg" width="1000" height="924" rx="12"/>
+<text x="32" y="44" class="t h1" text-anchor="start">CAFECA Room（服務房間）</text>
+<text x="32" y="66" class="m b" text-anchor="start">給外部服務用的私有儲存 · 16 字元 hex 房號 · 沒有期限 · 不在網站顯示 · 只有房主與授權的 CAFECA 帳戶看得到</text>
+<rect x="32" y="84" width="260" height="364" rx="10" class="panel" />
+<text x="48" y="108" class="t h2" text-anchor="start">誰在存取（各用自己的存取金鑰）</text>
+<rect x="48" y="122" width="228" height="68" rx="8" class="green" />
+<text x="60" y="144" class="green-t h2" text-anchor="start">房主</text>
+<text x="60" y="163" class="green-t s" text-anchor="start">外部服務用房主的金鑰</text>
+<text x="60" y="179" class="green-t s" text-anchor="start">全部權限，含授權與刪除房間</text>
+<rect x="48" y="202" width="228" height="68" rx="8" class="blue" />
+<text x="60" y="224" class="blue-t h2" text-anchor="start">授權「寫入」的帳戶</text>
+<text x="60" y="243" class="blue-t s" text-anchor="start">列出、下載、上傳、覆寫、</text>
+<text x="60" y="259" class="blue-t s" text-anchor="start">刪除檔案</text>
+<rect x="48" y="282" width="228" height="68" rx="8" class="purple" />
+<text x="60" y="304" class="purple-t h2" text-anchor="start">授權「讀取」的帳戶</text>
+<text x="60" y="323" class="purple-t s" text-anchor="start">列出、下載</text>
+<rect x="48" y="362" width="228" height="68" rx="8" class="red" />
+<text x="60" y="384" class="red-t h2" text-anchor="start">其他人、匿名請求</text>
+<text x="60" y="403" class="red-t s" text-anchor="start">房間視為不存在</text>
+<text x="60" y="419" class="red-t s" text-anchor="start">NoSuchBucket / 404</text>
+<rect x="336" y="84" width="300" height="364" rx="10" class="panel" />
+<text x="352" y="108" class="t h2" text-anchor="start">DropHere 伺服器</text>
+<rect x="352" y="122" width="268" height="46" rx="8" class="box" />
+<text x="364" y="141" class="t b" text-anchor="start">S3 相容介面</text>
+<text x="364" y="158" class="m s mono" text-anchor="start">/s3 · bucket = 房號 · key = 檔案路徑</text>
+<rect x="352" y="178" width="268" height="46" rx="8" class="box" />
+<text x="364" y="197" class="t b" text-anchor="start">MCP</text>
+<text x="364" y="214" class="m s mono" text-anchor="start">/api/v1/mcp · Bearer &lt;MCP token&gt;</text>
+<rect x="352" y="234" width="268" height="46" rx="8" class="box" />
+<text x="364" y="253" class="t b" text-anchor="start">REST API</text>
+<text x="364" y="270" class="m s mono" text-anchor="start">/api/v1/me/service-rooms</text>
+<rect x="352" y="290" width="268" height="46" rx="8" class="box" />
+<text x="364" y="309" class="t b" text-anchor="start">用量頁（房主的瀏覽器）</text>
+<text x="364" y="326" class="m s mono" text-anchor="start">/usage · 建立、授權、刪除、用量</text>
+<circle cx="362" cy="356" r="10" class="step"/>
+<text x="362" y="360" class="step-t s" text-anchor="middle">1</text>
+<text x="380" y="360" class="t s" text-anchor="start">金鑰屬於 CAFECA 帳戶</text>
+<circle cx="362" cy="382" r="10" class="step"/>
+<text x="362" y="386" class="step-t s" text-anchor="middle">2</text>
+<text x="380" y="386" class="t s" text-anchor="start">依授權：房主 / 寫入 / 讀取</text>
+<circle cx="362" cy="408" r="10" class="step"/>
+<text x="362" y="412" class="step-t s" text-anchor="middle">3</text>
+<text x="380" y="412" class="t s" text-anchor="start">帳戶配額（所有 CAFECA Room 合計）</text>
+<path d="M278,156 L334,156" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M278,236 L334,236" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M278,316 L334,316" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<path d="M278,396 L334,396" class="line dash" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="680" y="84" width="288" height="220" rx="10" class="blue" />
+<text x="696" y="108" class="blue-t h2" text-anchor="start">CAFECA Room</text>
+<text x="696" y="128" class="blue-t b mono" text-anchor="start">a3f09c1e5b7d2048</text>
+<text x="696" y="154" class="blue-t s" text-anchor="start">房號 16 字元 hex（8 bytes），可自訂</text>
+<text x="696" y="176" class="blue-t s" text-anchor="start">沒有期限：房主刪除前一直保留</text>
+<text x="696" y="198" class="blue-t s" text-anchor="start">不在房間清單、沒有房間頁</text>
+<text x="696" y="220" class="blue-t s" text-anchor="start">授權名單：最多 50 個帳戶（讀 / 寫）</text>
+<text x="696" y="242" class="blue-t s" text-anchor="start">容量算在房主帳戶：合計 10 GB、</text>
+<text x="696" y="264" class="blue-t s" text-anchor="start">最多 100 間（可由伺服器設定）</text>
+<path d="M636,200 L678,200" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="680" y="324" width="288" height="124" rx="10" class="panel" />
+<text x="696" y="348" class="t h2" text-anchor="start">儲存方式</text>
+<text x="696" y="372" class="m s" text-anchor="start">檔案切成分片存入 IPFS</text>
+<text x="696" y="390" class="m s" text-anchor="start">Reed-Solomon：8 片中任 5 片即可還原</text>
+<text x="696" y="408" class="m s" text-anchor="start">房間設定、授權名單在伺服器的房間目錄</text>
+<text x="696" y="426" class="m s" text-anchor="start">刪除房間時解除不再被引用的分片</text>
+<path d="M824,304 L824,322" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="32" y="468" width="936" height="220" rx="10" class="panel" />
+<text x="48" y="492" class="t h2" text-anchor="start">權限</text>
+<text x="420" y="516" class="t b" text-anchor="middle">房主</text>
+<text x="560" y="516" class="t b" text-anchor="middle">寫入</text>
+<text x="700" y="516" class="t b" text-anchor="middle">讀取</text>
+<text x="840" y="516" class="t b" text-anchor="middle">其他人</text>
+<rect x="48" y="536" width="904" height="26" rx="6" class="box" />
+<text x="60" y="553" class="t s" text-anchor="start">列出檔案、下載（S3 GET、MCP read_file、預先簽章網址）</text>
+<text x="420" y="554" class="green-t b" text-anchor="middle">✓</text>
+<text x="560" y="554" class="green-t b" text-anchor="middle">✓</text>
+<text x="700" y="554" class="green-t b" text-anchor="middle">✓</text>
+<text x="840" y="554" class="red-t b" text-anchor="middle">✗</text>
+<rect x="48" y="566" width="904" height="26" rx="6" class="box" />
+<text x="60" y="583" class="t s" text-anchor="start">上傳、覆寫、刪除檔案</text>
+<text x="420" y="584" class="green-t b" text-anchor="middle">✓</text>
+<text x="560" y="584" class="green-t b" text-anchor="middle">✓</text>
+<text x="700" y="584" class="red-t b" text-anchor="middle">✗</text>
+<text x="840" y="584" class="red-t b" text-anchor="middle">✗</text>
+<rect x="48" y="596" width="904" height="26" rx="6" class="box" />
+<text x="60" y="613" class="t s" text-anchor="start">授權他人、刪除房間</text>
+<text x="420" y="614" class="green-t b" text-anchor="middle">✓</text>
+<text x="560" y="614" class="red-t b" text-anchor="middle">✗</text>
+<text x="700" y="614" class="red-t b" text-anchor="middle">✗</text>
+<text x="840" y="614" class="red-t b" text-anchor="middle">✗</text>
+<rect x="48" y="626" width="904" height="26" rx="6" class="box" />
+<text x="60" y="643" class="t s" text-anchor="start">檔案容量算在誰的配額</text>
+<text x="420" y="644" class="m s" text-anchor="middle">房主</text>
+<text x="560" y="644" class="m s" text-anchor="middle">房主</text>
+<text x="700" y="644" class="m s" text-anchor="middle">—</text>
+<text x="840" y="644" class="m s" text-anchor="middle">—</text>
+<text x="48" y="672" class="m s" text-anchor="start">授權以目前為準：改回「讀取」或移除後立即生效，也不能再改、刪自己先前上傳的檔案。</text>
+<rect x="32" y="708" width="936" height="196" rx="10" class="panel" />
+<text x="48" y="732" class="t h2" text-anchor="start">生命週期</text>
+<rect x="48" y="746" width="164" height="142" rx="8" class="green" />
+<text x="60" y="768" class="green-t h2" text-anchor="start">建立</text>
+<text x="60" y="790" class="green-t s" text-anchor="start">REST POST</text>
+<text x="60" y="810" class="green-t s" text-anchor="start">S3 CreateBucket</text>
+<text x="60" y="830" class="green-t s" text-anchor="start">MCP create_service_room</text>
+<text x="60" y="850" class="green-t s" text-anchor="start">不指定房號時隨機產生</text>
+<path d="M214,817 L231,817" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="233" y="746" width="164" height="142" rx="8" class="blue" />
+<text x="245" y="768" class="blue-t h2" text-anchor="start">授權</text>
+<text x="245" y="790" class="blue-t s" text-anchor="start">用量頁 Share</text>
+<text x="245" y="810" class="blue-t s" text-anchor="start">REST PATCH</text>
+<text x="245" y="830" class="blue-t s" text-anchor="start">addReaders / addWriters</text>
+<text x="245" y="850" class="blue-t s" text-anchor="start">MCP share_room</text>
+<path d="M399,817 L416,817" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="418" y="746" width="164" height="142" rx="8" class="purple" />
+<text x="430" y="768" class="purple-t h2" text-anchor="start">讀寫檔案</text>
+<text x="430" y="790" class="purple-t s" text-anchor="start">S3 PutObject / GetObject</text>
+<text x="430" y="810" class="purple-t s" text-anchor="start">分段上傳、預先簽章網址</text>
+<text x="430" y="830" class="purple-t s" text-anchor="start">MCP write_file / read_file</text>
+<path d="M584,817 L601,817" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="603" y="746" width="164" height="142" rx="8" class="amber" />
+<text x="615" y="768" class="amber-t h2" text-anchor="start">查用量</text>
+<text x="615" y="790" class="amber-t s" text-anchor="start">用量頁 /usage</text>
+<text x="615" y="810" class="amber-t s" text-anchor="start">GET /api/v1/me/usage</text>
+<text x="615" y="830" class="amber-t s" text-anchor="start">容量、檔案數、30 天</text>
+<text x="615" y="850" class="amber-t s" text-anchor="start">傳輸量</text>
+<path d="M769,817 L786,817" class="line" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="788" y="746" width="164" height="142" rx="8" class="red" />
+<text x="800" y="768" class="red-t h2" text-anchor="start">刪除（不可復原）</text>
+<text x="800" y="790" class="red-t s" text-anchor="start">REST DELETE（含檔案）</text>
+<text x="800" y="810" class="red-t s" text-anchor="start">S3 DeleteBucket（需空房）</text>
+<text x="800" y="830" class="red-t s" text-anchor="start">MCP delete_room</text>
+<text x="800" y="850" class="red-t s" text-anchor="start">只有房主</text>
+</svg>
