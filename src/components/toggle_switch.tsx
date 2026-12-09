@@ -3,6 +3,7 @@
  * 左右滑動的開關 (取代 checkbox)
  * - 使用 <button role="switch">，鍵盤 Space / Enter 皆可切換
  * - 點擊整列文字也能切換
+ * - (20261209 - Luphia) 長文字 (如檔名) 會換行，不撐寬版面
  */
 
 interface IToggleSwitchProps {
@@ -20,7 +21,7 @@ export default function ToggleSwitch({ id, label, description, checked, disabled
 
   return (
     <div className="flex items-center justify-between gap-3 min-h-11">
-      <label htmlFor={id} id={labelId} className={`flex flex-col gap-0.5 text-[13px] ${disabled ? 'text-slate-500' : 'text-slate-200 cursor-pointer'}`}>
+      <label htmlFor={id} id={labelId} className={`flex min-w-0 flex-col gap-0.5 text-[13px] [overflow-wrap:anywhere] ${disabled ? 'text-slate-500' : 'text-slate-200 cursor-pointer'}`}>
         {label}
         {description && (
           <span id={descriptionId} className="text-[11px] text-slate-400">

@@ -24,7 +24,8 @@ const FAILURES = {
  * 拒接來電。body: { callId?, reason?: "declined" | "busy" }
  * - callId：收件匣 call.id；帶上時只拒接那一通 (已結束或換了另一通回 409)
  * - 身分：存取金鑰、這間房的聊天 token、網站登入或瀏覽器金鑰 (與已讀 API 相同)
- * - 所有裝置停止響鈴 (收件匣 call-declined)；房內與通話中的人收到 call-declined (發起人可據此掛斷)
+ * - 所有裝置停止響鈴 (收件匣 call-declined)；房內與通話中的人收到 call-declined (附 awaiting：還在響鈴的人數)
+ * - (20261209 - Luphia) 沒接通、發起人獨自在通話中且 awaiting 為 0 時，DropHere 網頁的發起人自動掛斷
  * - 之後仍可加入這一通 (加入即撤回拒接)
  * 回傳 { room, callId, decline, call }
  */
@@ -67,7 +68,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       if (!result.call) return jsonFail(code, message);
       return NextResponse.json({ ...fail(code, message), payload: { room: roomId, call: result.call } }, { status: HTTP_MAP[code] });
     }
-    if (result.changed) announceCallDeclined(roomId, result.call.id!, { identity: result.decline.identity, name: result.decline.name, reason: result.decline.reason, at: result.decline.at });
+    if (result.changed) {
+      announceCallDeclined(
+        roomId,
+        result.call.id!,
+        { identity: result.decline.identity, name: result.decline.name, reason: result.decline.reason, at: result.decline.at },
+        result.call.awaiting
+      );
+    }
     return jsonOk({ room: roomId, callId: result.call.id, decline: result.decline, call: result.call }, 'Call declined', { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('[Call] Decline failed:', error instanceof Error ? error.message : error);

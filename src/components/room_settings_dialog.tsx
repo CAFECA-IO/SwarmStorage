@@ -141,7 +141,7 @@ export default function RoomSettingsDialog({ roomId, password, settings, files, 
             <XIcon className="h-5 w-5 text-slate-400" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:pt-3">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-8 sm:pt-3">
           {current === 'general' || current === 'access' ? (
             <RoomSettingsPanel key={`${current}:${settings.name}`} section={current} settings={settings} saving={saving} error={error} onChange={onChange} />
           ) : (

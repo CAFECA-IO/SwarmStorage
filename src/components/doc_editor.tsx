@@ -11,6 +11,7 @@ import { useDocSession, type IDocPerson } from '@/lib/use_doc_session';
 import type { IRoomChat } from '@/lib/use_room_chat';
 import type { TDocAccess, TSectionStatus } from '@/lib/doc_hub';
 import { ApiCode } from '@/lib/status';
+import { ArrowUpIcon, ArrowDownIcon, ArrowLeftIcon, MarkdownIcon } from '@/components/icons';
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
@@ -1278,7 +1279,11 @@ export default function DocEditor({ roomId, password, filename, createSource, ch
                 <span className="font-mono text-[11px] text-slate-400">{item.hint}</span>
               </button>
             ))}
-            <span className="px-2.5 pb-1 pt-1.5 text-[11px] text-slate-400">↑↓ to choose · Enter to insert · Esc to close</span>
+            <span className="flex items-center gap-1 px-2.5 pb-1 pt-1.5 text-[11px] text-slate-400">
+              <ArrowUpIcon className="h-3 w-3" />
+              <ArrowDownIcon className="h-3 w-3" />
+              to choose · Enter to insert · Esc to close
+            </span>
           </div>
         )}
 
@@ -1317,7 +1322,7 @@ export default function DocEditor({ roomId, password, filename, createSource, ch
             aria-label="Back to room"
             className="inline-flex h-10 min-w-10 items-center justify-center rounded-lg px-2 text-[13px] text-slate-400 hover:bg-white/5 hover:text-slate-200"
           >
-            <span aria-hidden="true">←</span>
+            <ArrowLeftIcon className="h-4 w-4" />
             <span className="ml-1 hidden sm:inline">Back to room</span>
           </button>
           <div className="min-w-0 flex-1">
@@ -1354,9 +1359,7 @@ export default function DocEditor({ roomId, password, filename, createSource, ch
             }}
             className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] border px-3 text-xs font-semibold ${markdownDraft !== null ? 'border-blue-500 bg-[#0B1530] text-white' : 'border-white/10 text-slate-200 hover:bg-white/5'}`}
           >
-            <span className="font-mono" aria-hidden="true">
-              M↓
-            </span>
+            <MarkdownIcon className="h-4 w-4" />
             <span className="sr-only sm:not-sr-only">{markdownDraft !== null ? 'Show page' : 'Show Markdown'}</span>
           </button>
           <button

@@ -446,6 +446,7 @@ asyncio.run(main(URL, TOKEN))
 | 人數回報 | LiveKit webhook（`POST /api/v1/livekit/webhook`）在有人加入或離開時通知 DropHere，房間串流送出 `call` 事件 |
 | 房主管理 | `POST /api/v1/room/:id/call/moderate`，body `{ identity, action: "mute" \| "remove" }`；只限房主 |
 | 拒接 | `POST /api/v1/room/:id/call/decline`，body `{ callId?, reason? }`；房間串流送出 `call-declined`，見[拒接來電](#拒接來電) |
+| 掛斷 | `POST /api/v1/room/:id/call/leave`（聊天 token）：立即移出通話並更新狀態，不等 webhook；見[掛斷與通話結束](#掛斷與通話結束) |
 | 結束 | 房間到期或刪除時通話結束；CAFECA Room 取消授權的帳戶立即被移出通話，也無法再取得入場憑證 |
 
 伺服器需設定 `LIVEKIT_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`（部署方式見 [`deploy/livekit/`](deploy/livekit/)）；未設定時通話狀態回應 `enabled: false`，入場憑證回應 404。
@@ -500,7 +501,10 @@ curl -s https://drophere.io/api/v1/me/rooms/summary -H "Authorization: Bearer $T
         "joined": false,
         "declined": false,
         "ringing": true,
-        "declines": [{ "identity": "07d3a9e2c4b1f856", "name": "@carol", "reason": "busy", "at": 1796717910000 }]
+        "ringsUntil": 1796717960000,
+        "declines": [{ "identity": "07d3a9e2c4b1f856", "name": "@carol", "reason": "busy", "at": 1796717910000 }],
+        "answeredAt": 1796717905000,
+        "awaiting": 1
       }
     }
   ],
@@ -515,7 +519,10 @@ curl -s https://drophere.io/api/v1/me/rooms/summary -H "Authorization: Bearer $T
 - `type`：`room`（6 位數房間）或 `cafeca-room`；`access`：`owner`、`member`（一般房間的成員）、`read`、`write`。
 - `unread`：已讀位置之後、**別人**送的訊息數（只算最新 10,000 則）。房間第一次出現在清單時，已讀位置從當時最新一則開始，之前的訊息不算未讀；自己送出訊息時自動讀到那一則。
 - `call`：伺服器未設定通話時為 `null`。`active` 時有這一通的 `id`、人數、開始時間與發起人（最早加入的人）；`startedBy.me` 表示是不是自己發起，`joined` 表示自己是否已在通話中，`declined` 表示自己（任何裝置）是否已拒接，`declines` 是拒接這一通的人。
-- `ringing`：該不該對我響鈴（通話中、不是我發起、我還沒加入也沒拒接）。顯示來電只要看這個欄位。
+- `ringing`：該不該對我響鈴（通話中、不是我發起、我還沒加入也沒拒接、還沒超過響鈴時間）。顯示來電只要看這個欄位。
+- `ringsUntil`：響鈴截止時間（通話開始後 60 秒）。時間到時伺服器推送 `call-updated`（`ringing: false`、`awaiting: 0`），來電提示依此關閉；通話仍在進行，之後還是可以從房間加入。
+- `answeredAt`：接通時間（第二個人加入的時間），還沒有人接時為 `null`；通話時長由此起算。
+- `awaiting`：還在響鈴、尚未回應的人數（收件匣在線、沒加入也沒拒接；同一身分多個裝置算一個）；超過響鈴時間為 0。
 - 房間依「進行中的通話優先、再依最後一則訊息時間」排序。
 
 ### 事件串流
@@ -528,14 +535,14 @@ curl -s https://drophere.io/api/v1/me/rooms/summary -H "Authorization: Bearer $T
 | `message` | `room`、`message`（同 Room Chat 的訊息）、`latestSeq`、`unread`（這間房我的未讀數） |
 | `read` | `room`、`lastRead`、`unread`：自己在任何裝置記錄了已讀 |
 | `call-started` | `room`、`call`（同摘要的 `call`，含發起人） |
-| `call-updated` | `room`、`call`：人數改變、有人加入或離開 |
+| `call-updated` | `room`、`call`：人數改變、有人加入或離開、響鈴逾時（`ringing` 變成 `false`） |
 | `call-declined` | `room`、`callId`、`by`（`identity`、`name`、`reason`、`at`、`me`）、`call`：有人拒接；`by.me` 為自己時其他裝置停止響鈴 |
-| `call-ended` | `room`、`callId`、`startedAt`、`endedAt`、`startedBy` |
+| `call-ended` | `room`、`callId`、`startedAt`、`endedAt`、`startedBy`、`answeredAt`、`duration`（毫秒，沒接通為 `null`）、`outcome`（`answered`、`declined`、`unanswered`） |
 | `room-added` | `room`：新的房間摘要（被授權、建立房間、加入聊天） |
 | `room-removed` | `room`：房號（取消授權、房間刪除或到期、改了密碼） |
 | `revoked` | 連線所用的金鑰已撤銷，或帳戶已刪除；伺服器隨即關閉連線，不要重連 |
 
-`call-started`、`call-updated`、`call-declined` 的 `call` 都是以收到的那個身分計算的（`ringing`、`declined`、`joined` 各自不同），直接取代本地的 `call` 即可。通話的開始與結束由 LiveKit webhook 即時通知；伺服器沒有收到 webhook 時（例如剛重新啟動），摘要會直接向 LiveKit 查詢（快取 15 秒），但不會主動推送。
+`call-started`、`call-updated`、`call-declined` 的 `call` 都是以收到的那個身分計算的（`ringing`、`declined`、`joined` 各自不同），直接取代本地的 `call` 即可。通話的開始與結束由 LiveKit webhook 即時通知，掛斷 API 也會立即更新；通話進行中伺服器另外每 10 秒向 LiveKit 確認名單，webhook 遺失時最慢約 10 秒也會推送 `call-ended`。伺服器剛重新啟動時，摘要會直接向 LiveKit 查詢（快取 15 秒）。
 
 ### 記錄已讀
 
@@ -566,8 +573,10 @@ curl -s -X POST https://drophere.io/api/v1/room/a3f09c1e5b7d2048/call/decline \
 | `reason` | 選填，`declined`（預設）或 `busy`；發起人會看到 |
 
 - **所有裝置停止響鈴**：拒接記在 DropHere，同一個身分的其他連線收到 `call-declined`（`by.me: true`、`call.ringing: false`），之後的摘要也是 `declined: true`。
-- **發起人知道誰拒接**：房內每個收件匣連線都收到 `call-declined`，`call.declines` 列出所有拒接的人；正在通話或在房間裡的人也從 Room Chat 串流收到 `{ "type": "call-declined", "callId", "by" }`（DropHere 網站會在聊天中顯示「@bobby declined the call」）。一對一通話時，發起人可在對方拒接後自行掛斷；伺服器不會自動結束通話。
+- **發起人知道誰拒接**：房內每個收件匣連線都收到 `call-declined`，`call.declines` 列出所有拒接的人；正在通話或在房間裡的人也從 Room Chat 串流收到 `{ "type": "call-declined", "callId", "by", "awaiting" }`（DropHere 網站會在聊天中顯示「@bobby declined the call」）。
+- **發起人自動掛斷**：還沒接通、發起人獨自在通話中，且 `awaiting` 為 0（沒有其他人在響鈴）時，DropHere 網站的發起人會自動掛斷並退出通話畫面，顯示「@bobby declined the call」。群組通話中還有人在響鈴時繼續等待。伺服器本身不結束通話；自己做的通話介面請依同樣條件呼叫掛斷 API。
 - **改變心意**：拒接之後仍可加入同一通，加入時拒接自動撤回。重複拒接回傳同樣的結果，不會再推送一次。
+- **響鈴逾時**：通話開始 60 秒後所有人停止響鈴（`ringsUntil`，伺服器推送 `call-updated`）。DropHere 網站的發起人若還沒有人接，會自動掛斷並顯示「No answer」，對方收到 `call-ended`（`outcome: "unanswered"`，有人拒接過則為 `declined`）。自己做的介面請以 `ringing` 為準，不要自行另訂響鈴時間。
 - **只屬於這一通**：通話結束即清除；下一通重新響鈴。伺服器重新啟動時，進行中通話的拒接紀錄會消失（`call.id` 也會換新）。
 - 身分與已讀 API 相同：存取金鑰、這間房的聊天 token、網站登入或瀏覽器金鑰；房間必須在「我的房間」中。
 
@@ -577,6 +586,19 @@ curl -s -X POST https://drophere.io/api/v1/room/a3f09c1e5b7d2048/call/decline \
 | 400 | `callId` 或 `reason` 格式不對 |
 | 404 | 房間不在我的房間中，或伺服器沒有啟用通話 |
 | 409 | 沒有通話、`callId` 已不是目前這一通、自己已在通話中（請改為離開）、自己發起的通話；回應的 `payload.call` 為目前的通話狀態，可直接更新畫面 |
+
+### 掛斷與通話結束
+
+```bash
+curl -s -X POST https://drophere.io/api/v1/room/a3f09c1e5b7d2048/call/leave -H "Authorization: Bearer $CHAT_TOKEN"
+# → payload: { "participants": 0 }   （不在通話中時為 null，仍回 200）
+```
+
+- 以房間聊天 token 驗證（與入場憑證相同）。伺服器把自己移出 LiveKit 房間並立即更新狀態，不等 webhook：發起人在對方接起前掛斷時，對方所有裝置馬上收到 `call-ended`（`outcome: "unanswered"`）並停止響鈴。
+- 離開 LiveKit 後仍建議呼叫一次；關閉頁面時可用 `fetch(…, { keepalive: true })` 送出。重複呼叫沒有副作用。
+- 最後一個人離開時通話結束：收件匣送出 `call-ended`，Room Chat 串流也送出 `{ "type": "call-ended", "callId", "startedBy", "startedAt", "answeredAt", "endedAt", "duration", "outcome" }`。
+- `outcome`：`answered` 接通過（`duration` 為接通到結束的毫秒數）；`declined` 沒接通且有人拒接；`unanswered` 沒接通（發起人掛斷，或響鈴逾時沒人接）。
+- DropHere 網站：接通後其他人都離開時自動掛斷；結束時通話畫面關閉並顯示「Call ended · 5:23」，聊天中也顯示同樣的通話時長。
 
 ### 範例：網頁顯示未讀數與來電
 
@@ -618,7 +640,7 @@ async function connect() {
     else if (ev.type === 'message' && room) Object.assign(room, { unread: ev.unread, latestSeq: ev.latestSeq, lastMessage: ev.message });
     else if (ev.type === 'read' && room) Object.assign(room, { lastRead: ev.lastRead, unread: ev.unread });
     else if (['call-started', 'call-updated', 'call-declined'].includes(ev.type) && room) room.call = ev.call;
-    else if (ev.type === 'call-ended' && room && room.call?.id === ev.callId) room.call = { active: false, id: null, participants: 0, ringing: false, declines: [] };
+    else if (ev.type === 'call-ended' && room && room.call?.id === ev.callId) room.call = { active: false, id: null, participants: 0, ringing: false, declines: [], answeredAt: null, awaiting: 0 };
     else if (ev.type === 'room-added') rooms.set(ev.room.room, ev.room);
     else if (ev.type === 'room-removed') rooms.delete(ev.room);
     render();
@@ -642,7 +664,7 @@ DropHere 網站本身（以 CAFECA 登入時）就用這些 API：
 
 - **房間按鈕**（帳戶按鈕旁）：顯示全部未讀數，有進行中的通話時亮綠點；點開列出我的房間、最後一則訊息與通話狀態，點選前往房間。開著房間頁面時自動記錄已讀。
 - **來電卡片**：任何頁面都會在右上角（手機為頂端）顯示「@alice is calling」，可 **Join**（開啟該房間的通話畫面，再選擇麥克風與相機）、**Decline** 或 **I’m busy**。CAFECA Room 的通話只能在外部服務接聽，網站提供 Decline 與 Dismiss（只在這個分頁停止響鈴，不通知對方）。
-- **鈴聲**預設開啟，每通最多響 45 秒；可在房間面板關閉，或開啟「分頁在背景時的瀏覽器通知」。瀏覽器要求使用者先與頁面互動過才能播放聲音，剛打開還沒點過的分頁只會顯示卡片。
+- **鈴聲**預設開啟；響鈴 60 秒逾時，時間到時來電卡片、鈴聲與瀏覽器通知一起關閉，發起人那邊自動掛斷並顯示「No answer」；可在房間面板關閉，或開啟「分頁在背景時的瀏覽器通知」。瀏覽器要求使用者先與頁面互動過才能播放聲音，剛打開還沒點過的分頁只會顯示卡片。
 - 在任何裝置拒接或接聽後，所有分頁與裝置同步停止響鈴。
 
 ## 刪除帳戶與撤銷金鑰

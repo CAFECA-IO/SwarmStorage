@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import ToggleSwitch from '@/components/toggle_switch';
-import { AlertIcon, BellIcon, ChartIcon, ExternalIcon, HourglassIcon, SaleIcon, XIcon } from '@/components/icons';
+import { AlertIcon, BellIcon, ChartIcon, ExternalIcon, HourglassIcon, SaleIcon, XIcon, ArrowRightIcon } from '@/components/icons';
 import { formatAmount } from '@/lib/pay_plans';
 import type { TOwnerNotice } from '@/lib/owner_earnings';
 import {
@@ -168,8 +168,8 @@ function NoticePanel({ notices, onClose }: { notices: IOwnerNoticeState; onClose
           />
         )}
         <ToggleSwitch id="notify-sound" label="Sound" checked={prefs.sound} onChange={setSound} />
-        <Link href="/earnings" onClick={onClose} className="py-1.5 text-center text-[13px] font-semibold text-blue-300 hover:underline">
-          Open earnings →
+        <Link href="/earnings" onClick={onClose} className="inline-flex items-center justify-center gap-1 py-1.5 text-[13px] font-semibold text-blue-300 hover:underline">
+          Open earnings <ArrowRightIcon className="h-3.5 w-3.5" />
         </Link>
       </div>
     </>

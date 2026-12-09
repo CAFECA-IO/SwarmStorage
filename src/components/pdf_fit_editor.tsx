@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 import { FIT_LEVELS, MB, endsOf, estimateTotal, formatLimit, formatSize, pageRange, partNamesFor, partsFromEnds, planParts, type IPdfAnalysis } from '@/lib/pdf_fit_plan';
 import { fetchSample, type IFitSample, type IFitSettings } from '@/lib/pdf_fit_client';
 import { LevelPicker, LimitField, blockerOf, noticeOf, startLabel } from '@/components/pdf_fit_dialog';
+import { ArrowLeftIcon, ArrowRightIcon } from '@/components/icons';
 
 /**
  * Info: (20261120 - Luphia)
@@ -179,8 +180,9 @@ export default function PdfFitEditor({ roomId, getToken, filename, analysis, set
     <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_340px] lg:overflow-hidden">
       <main className="flex min-w-0 flex-col lg:overflow-y-auto">
         <header className="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 py-3 sm:px-6">
-          <button type="button" onClick={onBack} className="h-10 rounded-[10px] border border-white/10 px-3 text-[13px] text-slate-300 hover:bg-white/5">
-            ← Back
+          <button type="button" onClick={onBack} className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-white/10 px-3 text-[13px] text-slate-300 hover:bg-white/5">
+            <ArrowLeftIcon className="h-4 w-4" />
+            Back
           </button>
           <h1 className="min-w-0 flex-1 truncate text-base font-bold text-slate-100">
             {leaf(filename)} <span className="text-[13px] font-normal text-slate-400">· {formatSize(analysis.size)} · {pages} pages</span>
@@ -208,8 +210,9 @@ export default function PdfFitEditor({ roomId, getToken, filename, analysis, set
 
         <div className="flex flex-col gap-3 bg-[#0B1222] px-4 py-4 sm:px-6">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <button type="button" disabled={prevImagePage === undefined} onClick={() => prevImagePage !== undefined && goTo(prevImagePage)} className="h-9 rounded-lg border border-white/10 px-2.5 text-slate-300 hover:bg-white/5 disabled:opacity-40">
-              ← Image
+            <button type="button" disabled={prevImagePage === undefined} onClick={() => prevImagePage !== undefined && goTo(prevImagePage)} className="inline-flex h-9 items-center gap-1 rounded-lg border border-white/10 px-2.5 text-slate-300 hover:bg-white/5 disabled:opacity-40">
+              <ArrowLeftIcon className="h-3.5 w-3.5" />
+              Image
             </button>
             <label className="flex items-center gap-1.5">
               Page
@@ -226,8 +229,9 @@ export default function PdfFitEditor({ roomId, getToken, filename, analysis, set
               />
               of {pages}
             </label>
-            <button type="button" disabled={nextImagePage === undefined} onClick={() => nextImagePage !== undefined && goTo(nextImagePage)} className="h-9 rounded-lg border border-white/10 px-2.5 text-slate-300 hover:bg-white/5 disabled:opacity-40">
-              Image →
+            <button type="button" disabled={nextImagePage === undefined} onClick={() => nextImagePage !== undefined && goTo(nextImagePage)} className="inline-flex h-9 items-center gap-1 rounded-lg border border-white/10 px-2.5 text-slate-300 hover:bg-white/5 disabled:opacity-40">
+              Image
+              <ArrowRightIcon className="h-3.5 w-3.5" />
             </button>
             <span className="ml-auto hidden sm:inline">The same area of the largest image on the page, at the original’s full resolution</span>
           </div>

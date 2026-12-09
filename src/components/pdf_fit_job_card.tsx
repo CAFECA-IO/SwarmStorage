@@ -1,5 +1,6 @@
 import { FIT_LEVELS, formatLimit, formatSize, pageRange, type IPdfFitJob, type TFitStep } from '@/lib/pdf_fit_plan';
 import { FolderIcon, LiveDot } from '@/components/folder_browser';
+import { CheckIcon, ArrowRightIcon, XIcon } from '@/components/icons';
 
 /**
  * Info: (20261120 - Luphia)
@@ -30,14 +31,23 @@ interface IPdfFitJobCardProps {
   onDownloadFile: (filename: string) => void;
 }
 
-function stepSummary(job: IPdfFitJob, step: TFitStep, state: 'done' | 'active' | 'pending'): string {
+function stepSummary(job: IPdfFitJob, step: TFitStep, state: 'done' | 'active' | 'pending'): React.ReactNode {
   if (state === 'active') return job.detail;
   switch (step) {
     case 'analyze':
       return job.pages ? `${job.pages} pages` : 'Pages, images and chapters';
     case 'compress':
       if (job.level === 'none') return 'Images unchanged';
-      return job.compressedSize !== null ? `${formatSize(job.originalSize)} → ${formatSize(job.compressedSize)}` : `Images at ${FIT_LEVELS[job.level].dpi} dpi`;
+      return job.compressedSize !== null ? (
+        <span className="inline-flex items-center gap-1">
+          {formatSize(job.originalSize)}
+          <ArrowRightIcon className="h-3 w-3" />
+          <span className="sr-only">to</span>
+          {formatSize(job.compressedSize)}
+        </span>
+      ) : (
+        `Images at ${FIT_LEVELS[job.level].dpi} dpi`
+      );
     case 'split':
       return state === 'done' && job.parts.length ? `${job.parts.length} files` : `Files under ${formatLimit(job.limitMb)}`;
     default:
@@ -51,7 +61,7 @@ export default function PdfFitJobCard({ job, isMine, canStop, onStop, onDismiss,
   const activeIndex = STEPS.findIndex(s => s.id === job.step);
   const dismissButton = (
     <button type="button" aria-label={`Hide ${name} result`} onClick={onDismiss} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-slate-200">
-      ×
+      <XIcon className="h-4 w-4" />
     </button>
   );
 
@@ -179,7 +189,7 @@ export default function PdfFitJobCard({ job, isMine, canStop, onStop, onDismiss,
               className={`flex flex-col gap-1.5 rounded-xl border p-3 ${state === 'done' ? 'border-emerald-700 bg-emerald-950/60' : state === 'active' ? 'border-blue-500 bg-[#0B1530]' : 'border-dashed border-slate-700'}`}
             >
               <span className={`text-xs font-bold ${state === 'done' ? 'text-emerald-300' : state === 'active' ? 'text-blue-300' : 'text-slate-400'}`}>
-                {state === 'done' ? '✓ ' : ''}
+                {state === 'done' ? <CheckIcon className="mr-1 inline-block h-3 w-3 align-[-1px]" /> : null}
                 {step.label}
                 {state === 'active' ? ` · ${percent}%` : ''}
               </span>

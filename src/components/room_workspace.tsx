@@ -19,10 +19,11 @@ import {
 } from '@/lib/file_types';
 import { formatBytes } from '@/lib/utils';
 import { ApiCode } from '@/lib/status';
-import { ClockIcon, GearIcon, LockIcon, VideoIcon, XIcon } from '@/components/icons';
+import { ClockIcon, GearIcon, LockIcon, PhoneOffIcon, VideoIcon, XIcon } from '@/components/icons';
 import { RoomAudioRenderer, RoomContext } from '@livekit/components-react';
 import { CallJoinPanel, CallMiniBar, CallStage } from '@/components/room_call';
-import { useRoomCall } from '@/lib/use_room_call';
+import { useRoomCall, type TCallEnd } from '@/lib/use_room_call';
+import { formatCallDuration } from '@/lib/call_format';
 import { OPEN_CALL_EVENT } from '@/lib/use_inbox';
 import FilePreviewPane, { type IFileLoadState, type TViewMode } from '@/components/file_preview_pane';
 import FileInspector, { type IRepairState } from '@/components/file_inspector';
@@ -121,6 +122,15 @@ const DocEditor = dynamic(() => import('@/components/doc_editor'), {
   ssr: false,
   loading: () => <div className="flex flex-1 items-center justify-center font-mono text-sm text-slate-400 animate-pulse">Opening editor…</div>,
 });
+
+const callEndText = (end: TCallEnd) =>
+  end.kind === 'ended'
+    ? `Call ended · ${formatCallDuration(end.duration)}`
+    : end.kind === 'declined'
+      ? `${end.name} ${end.busy ? 'is busy' : 'declined the call'}`
+      : end.kind === 'no-answer'
+        ? 'No answer · the call ended after 1 minute'
+        : 'Call cancelled';
 
 export default function RoomWorkspace({ roomId, initialPassword, initialFile, initialPanel, initialCall = false, onExit }: IRoomWorkspaceProps) {
   const [files, setFiles] = useState<ILariaMetadata[] | null>(null);
@@ -308,9 +318,23 @@ export default function RoomWorkspace({ roomId, initialPassword, initialFile, in
     getChatToken: chat.getToken,
     chatReady: chat.status === 'connected',
     pushedParticipants: chat.callParticipants,
+    subscribe: chat.subscribe,
   });
   const [callOpen, setCallOpen] = useState(initialCall);
   const inCall = call.room !== null;
+
+  // Info: (20261209 - Luphia) 通話結束 (對方拒接、其他人都離開、自己掛斷)：退出通話畫面並顯示結果，10 秒後自動收起
+  const callEnded = call.ended;
+  const clearCallEnded = call.clearEnded;
+  useEffect(() => {
+    if (!callEnded) return;
+    const close = setTimeout(() => setCallOpen(false), 0);
+    const hide = setTimeout(clearCallEnded, 10000);
+    return () => {
+      clearTimeout(close);
+      clearTimeout(hide);
+    };
+  }, [callEnded, clearCallEnded]);
 
   // Info: (20261209 - Luphia) 來電提示按下「接聽」且正在看這間房：直接開啟通話畫面 (不重新載入頁面)
   useEffect(() => {
@@ -1825,6 +1849,15 @@ export default function RoomWorkspace({ roomId, initialPassword, initialFile, in
             onOpen={() => setCallOpen(true)}
             onLeave={() => call.leave()}
           />
+        )}
+        {!inCall && !callOpen && call.ended && (
+          <div className="flex items-center gap-2 border-t border-white/10 bg-slate-900 px-4 py-2 text-xs text-slate-200" role="status">
+            <PhoneOffIcon className="h-4 w-4 shrink-0 text-slate-400" />
+            <span className="flex-1">{callEndText(call.ended)}</span>
+            <button type="button" onClick={call.clearEnded} className="font-semibold text-slate-400 hover:text-slate-200">
+              Dismiss
+            </button>
+          </div>
         )}
         {!inCall && !callOpen && call.notice && (
           <div className="flex items-center gap-2 border-t border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200" role="status">

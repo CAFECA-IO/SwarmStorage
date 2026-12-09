@@ -3,6 +3,7 @@ import type { Wallet } from '@wallet-standard/base';
 import { formatAmount, type TPayToken } from '@/lib/pay_plans';
 import type { TInvoiceView, TPayPhase } from '@/lib/pay_client';
 import { explorerTx } from '@/lib/pay_client';
+import { ArrowUpRightIcon } from '@/components/icons';
 
 /**
  * Info: (20261120 - Luphia)
@@ -106,8 +107,9 @@ export function PayStatus({ phase, error, invoice, now }: { phase: TPayPhase; er
 
 export function TxLink({ signature }: { signature: string }) {
   return (
-    <a href={explorerTx(signature)} target="_blank" rel="noreferrer" className="font-mono text-blue-300 hover:text-blue-200">
-      {signature.slice(0, 4)}…{signature.slice(-4)} ↗
+    <a href={explorerTx(signature)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-blue-300 hover:text-blue-200">
+      {signature.slice(0, 4)}…{signature.slice(-4)}
+      <ArrowUpRightIcon className="h-3 w-3" />
     </a>
   );
 }

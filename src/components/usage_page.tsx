@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import AccountButton from '@/components/account_button';
-import { BoxIcon, KeyIcon, PlusIcon, ShareIcon, TrashIcon, UploadIcon, ClockIcon, LockIcon, CoinIcon } from '@/components/icons';
+import { BoxIcon, KeyIcon, PlusIcon, ShareIcon, TrashIcon, UploadIcon, ClockIcon, LockIcon, CoinIcon, ArrowUpIcon, ArrowDownIcon } from '@/components/icons';
 import { ApiCode } from '@/lib/status';
 import { memberHeaders } from '@/lib/member';
 import { useAuth } from '@/lib/use_auth';
@@ -94,7 +94,17 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
   );
 }
 
-const transferText = (t: ITransfer) => `↑ ${formatSize(t.up)} · ↓ ${formatSize(t.down)}`;
+// Info: (20261209 - Luphia) 上傳 / 下載以 SVG 箭頭標示
+const transferText = (t: ITransfer) => (
+  <span className="inline-flex items-center gap-1">
+    <ArrowUpIcon className="h-3 w-3" />
+    <span className="sr-only">Uploaded</span>
+    {formatSize(t.up)} ·
+    <ArrowDownIcon className="h-3 w-3" />
+    <span className="sr-only">Downloaded</span>
+    {formatSize(t.down)}
+  </span>
+);
 
 /**
  * Info: (20261208 - Luphia)

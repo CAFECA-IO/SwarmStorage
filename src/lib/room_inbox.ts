@@ -16,6 +16,7 @@ import { chatOverview, countUnread, type IStoredMessage } from '@/lib/chat_store
 import { hasContentAccess } from '@/lib/room_paid';
 import { getCallConfig, listCallParticipants, type ICallParticipant } from '@/lib/call_service';
 import { DROPHERE_DATA_DIR } from '@/lib/server_env';
+import { CALL_RING_TIMEOUT_MS } from '@/lib/call_format';
 
 /**
  * Info: (20261208 - Luphia)
@@ -47,11 +48,14 @@ interface IMemberFile {
 }
 
 export interface ICallState {
+  room: string;
   // Info: (20261209 - Luphia) 這一通的 ID (開始時產生)：拒接時帶上，避免拒到同一間房後來的另一通
   id: string;
   participants: ICallParticipant[];
   startedAt: number;
   startedBy: { identity: string; name: string };
+  // Info: (20261209 - Luphia) 接通時間：第二個人加入的時間 (之前為 null)；通話時長由此起算
+  answeredAt: number | null;
   // Info: (20261209 - Luphia) 拒接紀錄 (房內代號 → 誰、原因、時間)；只屬於這一通，結束即清除，之後加入通話會移除
   declines: Map<string, ICallDecline>;
   source: 'webhook' | 'query';
@@ -59,6 +63,20 @@ export interface ICallState {
 }
 
 export type TDeclineReason = 'declined' | 'busy';
+// Info: (20261209 - Luphia) 通話結果：answered = 接通過；declined = 沒人接且被拒接；unanswered = 發起人在接通前掛斷 (或沒人接)
+export type TCallOutcome = 'answered' | 'declined' | 'unanswered';
+
+export interface ICallEnded {
+  room: string;
+  callId: string;
+  startedAt: number;
+  endedAt: number;
+  startedBy: { identity: string; name: string };
+  answeredAt: number | null;
+  // Info: (20261209 - Luphia) 通話時長 (毫秒，接通到結束)；沒接通為 null
+  duration: number | null;
+  outcome: TCallOutcome;
+}
 export const DECLINE_REASONS: TDeclineReason[] = ['declined', 'busy'];
 
 export interface ICallDecline {
@@ -74,7 +92,7 @@ export type TInboxEvent =
   | { type: 'read'; room: string; lastRead: number; unread: number }
   | { type: 'call-started'; room: string; call: ICallSummary }
   | { type: 'call-updated'; room: string; call: ICallSummary }
-  | { type: 'call-ended'; room: string; callId: string; startedAt: number; endedAt: number; startedBy: { identity: string; name: string } }
+  | ({ type: 'call-ended' } & ICallEnded)
   // Info: (20261209 - Luphia) 有人拒接：by.me 為 true 時是自己 (其他裝置停止響鈴)；發起人可據此掛斷
   | { type: 'call-declined'; room: string; callId: string; by: ICallDecline & { me: boolean }; call: ICallSummary }
   | { type: 'room-added'; room: IRoomSummary }
@@ -96,6 +114,10 @@ interface IInboxState {
   writes: Map<string, Promise<unknown>>;
   listeners: Set<IListener>;
   calls: Map<string, ICallState>;
+  // Info: (20261209 - Luphia) 進行中的通話定期向 LiveKit 確認 (webhook 遺失或未設定時仍能結束響鈴)
+  callWatches?: Map<string, ReturnType<typeof setInterval>>;
+  // Info: (20261209 - Luphia) 響鈴逾時：時間到時推送 call-updated (ringing 變成 false)
+  ringTimers?: Map<string, ReturnType<typeof setTimeout>>;
   streamTokens: Map<string, { memberHash: string; keyId: string | null; expiresAt: number }>;
 }
 
@@ -221,10 +243,16 @@ export interface ICallSummary {
   joined: boolean;
   // Info: (20261209 - Luphia) 我是否拒接了這一通 (任何裝置)
   declined: boolean;
-  // Info: (20261209 - Luphia) 是否該對我響鈴：通話中、不是我發起、我還沒加入也沒拒接
+  // Info: (20261209 - Luphia) 是否該對我響鈴：通話中、不是我發起、我還沒加入也沒拒接、還沒超過響鈴時間
   ringing: boolean;
+  // Info: (20261209 - Luphia) 響鈴截止時間 (通話開始 + 60 秒)；之後不再響鈴，仍可從房間加入
+  ringsUntil: number | null;
   // Info: (20261209 - Luphia) 拒接這一通的人 (依時間)
   declines: ICallDecline[];
+  // Info: (20261209 - Luphia) 接通時間 (第二個人加入)；null = 還沒有人接
+  answeredAt: number | null;
+  // Info: (20261209 - Luphia) 還在響鈴、尚未回應的人數 (收件匣在線、沒加入也沒拒接)；沒接通且為 0 時發起人可結束
+  awaiting: number;
 }
 
 export interface IRoomSummary {
@@ -241,7 +269,35 @@ export interface IRoomSummary {
   call: ICallSummary | null;
 }
 
-const NO_CALL: ICallSummary = { active: false, id: null, participants: 0, startedAt: null, startedBy: null, joined: false, declined: false, ringing: false, declines: [] };
+const NO_CALL: ICallSummary = {
+  active: false,
+  id: null,
+  participants: 0,
+  startedAt: null,
+  startedBy: null,
+  joined: false,
+  declined: false,
+  ringing: false,
+  ringsUntil: null,
+  declines: [],
+  answeredAt: null,
+  awaiting: 0,
+};
+
+const ringsUntilOf = (call: ICallState) => call.startedAt + CALL_RING_TIMEOUT_MS;
+const ringOver = (call: ICallState) => Date.now() >= ringsUntilOf(call);
+
+// Info: (20261209 - Luphia) 還在響鈴的人：收件匣在線、這間房的身分，扣掉通話中、發起人與拒接的人 (同一身分多個裝置只算一次)
+export const awaitingOf = (call: ICallState): number => {
+  if (ringOver(call)) return 0;
+  const ids = new Set<string>();
+  state.listeners.forEach(l => {
+    if (!l.rooms.has(call.room)) return;
+    const id = uploaderIdFor(call.room, l.memberHash);
+    if (id && id !== call.startedBy.identity && !call.declines.has(id) && !call.participants.some(p => p.identity === id)) ids.add(id);
+  });
+  return ids.size;
+};
 
 export const callSummaryOf = (call: ICallState | undefined, myIdentity: string | null): ICallSummary => {
   if (!call || call.participants.length === 0) return { ...NO_CALL, declines: [] };
@@ -256,8 +312,11 @@ export const callSummaryOf = (call: ICallState | undefined, myIdentity: string |
     startedBy: { ...call.startedBy, me: startedByMe },
     joined,
     declined,
-    ringing: !startedByMe && !joined && !declined,
+    ringing: !startedByMe && !joined && !declined && !ringOver(call),
+    ringsUntil: ringsUntilOf(call),
     declines: [...call.declines.values()].sort((a, b) => a.at - b.at),
+    answeredAt: call.answeredAt,
+    awaiting: awaitingOf(call),
   };
 };
 
@@ -368,40 +427,123 @@ export async function onMessagePublished(roomId: string, message: IStoredMessage
 /**
  * Info: (20261208 - Luphia)
  * 更新通話參與者：0 → 有人 = 通話開始 (最早加入的人為發起人)；有人 → 0 = 結束；人數改變 = 更新
+ * (20261209 - Luphia) 第二個人加入時記下接通時間；結束時推送結果與通話時長 (收件匣與 Room Chat 串流)
  */
 export function updateCallPresence(roomId: string, participants: ICallParticipant[], source: 'webhook' | 'query') {
   const prev = state.calls.get(roomId);
   const now = Date.now();
   if (participants.length === 0) {
-    state.calls.set(roomId, { id: '', participants: [], startedAt: 0, startedBy: { identity: '', name: '' }, declines: new Map(), source, at: now });
+    state.calls.set(roomId, { room: roomId, id: '', participants: [], startedAt: 0, startedBy: { identity: '', name: '' }, answeredAt: null, declines: new Map(), source, at: now });
+    unwatchCall(roomId);
+    clearRingTimer(roomId);
     if (prev && prev.participants.length) {
-      sendToRoom(roomId, () => ({ type: 'call-ended', room: roomId, callId: prev.id, startedAt: prev.startedAt, endedAt: now, startedBy: prev.startedBy }));
+      const ended: ICallEnded = {
+        room: roomId,
+        callId: prev.id,
+        startedAt: prev.startedAt,
+        endedAt: now,
+        startedBy: prev.startedBy,
+        answeredAt: prev.answeredAt,
+        duration: prev.answeredAt ? Math.max(0, now - prev.answeredAt) : null,
+        outcome: prev.answeredAt ? 'answered' : prev.declines.size ? 'declined' : 'unanswered',
+      };
+      sendToRoom(roomId, () => ({ type: 'call-ended', ...ended }));
+      // Info: (20261209 - Luphia) chat_hub 會引用本模組：動態載入避免循環引用
+      void import('@/lib/chat_hub').then(m => m.announceCallEnded(ended)).catch(() => undefined);
     }
     return;
   }
   if (!prev || prev.participants.length === 0) {
     const starter = [...participants].sort((a, b) => (a.joinedAt ?? now) - (b.joinedAt ?? now))[0];
     const next: ICallState = {
+      room: roomId,
       id: randomBytes(8).toString('hex'),
       participants,
       startedAt: starter.joinedAt ?? now,
       startedBy: { identity: starter.identity, name: starter.name },
+      // Info: (20261209 - Luphia) 伺服器重啟後才查到、已有兩人以上：以第二個人的加入時間為接通時間
+      answeredAt: participants.length > 1 ? secondJoin(participants, now) : null,
       declines: new Map(),
       source,
       at: now,
     };
     state.calls.set(roomId, next);
+    watchCall(roomId);
+    scheduleRingTimeout(next);
     sendToRoom(roomId, hash => ({ type: 'call-started', room: roomId, call: callSummaryOf(next, uploaderIdFor(roomId, hash)) }));
     return;
   }
   // Info: (20261209 - Luphia) 拒接後又加入通話：撤回拒接
   const declines = new Map(prev.declines);
   participants.forEach(p => declines.delete(p.identity));
-  const next: ICallState = { ...prev, participants, declines, source, at: now };
+  const answeredAt = prev.answeredAt ?? (participants.length > 1 ? now : null);
+  const next: ICallState = { ...prev, participants, declines, answeredAt, source, at: now };
   state.calls.set(roomId, next);
   const changed =
-    declines.size !== prev.declines.size || prev.participants.length !== participants.length || prev.participants.some(p => !participants.some(q => q.identity === p.identity));
+    answeredAt !== prev.answeredAt ||
+    declines.size !== prev.declines.size ||
+    prev.participants.length !== participants.length ||
+    prev.participants.some(p => !participants.some(q => q.identity === p.identity));
   if (changed) sendToRoom(roomId, hash => ({ type: 'call-updated', room: roomId, call: callSummaryOf(next, uploaderIdFor(roomId, hash)) }));
+}
+
+// Info: (20261209 - Luphia) 響鈴時間到：推送 call-updated，所有裝置的來電提示依 ringing: false 關閉
+function scheduleRingTimeout(call: ICallState) {
+  clearRingTimer(call.room);
+  const timers = (state.ringTimers ??= new Map());
+  const timer = setTimeout(() => {
+    timers.delete(call.room);
+    const current = state.calls.get(call.room);
+    if (!current || current.id !== call.id || current.participants.length === 0) return;
+    sendToRoom(call.room, hash => ({ type: 'call-updated', room: call.room, call: callSummaryOf(current, uploaderIdFor(call.room, hash)) }));
+  }, Math.max(0, ringsUntilOf(call) - Date.now()) + 50);
+  timer.unref?.();
+  timers.set(call.room, timer);
+}
+
+function clearRingTimer(roomId: string) {
+  const timer = state.ringTimers?.get(roomId);
+  if (timer) clearTimeout(timer);
+  state.ringTimers?.delete(roomId);
+}
+
+const secondJoin = (participants: ICallParticipant[], now: number) => participants.map(p => p.joinedAt ?? now).sort((a, b) => a - b)[1] ?? now;
+
+// Info: (20261209 - Luphia) 通話期間每 10 秒向 LiveKit 確認名單 (只在 10 秒內沒有更新時查詢)
+const CALL_WATCH_MS = 10 * 1000;
+
+function watchCall(roomId: string) {
+  const watches = (state.callWatches ??= new Map());
+  if (watches.has(roomId)) return;
+  const timer = setInterval(async () => {
+    const call = state.calls.get(roomId);
+    const config = getCallConfig();
+    if (!call || call.participants.length === 0 || !config) return unwatchCall(roomId);
+    if (Date.now() - call.at < CALL_WATCH_MS) return;
+    const participants = await listCallParticipants(config, roomId).catch(() => null);
+    if (participants && state.calls.get(roomId) === call) updateCallPresence(roomId, participants, call.source);
+  }, CALL_WATCH_MS);
+  timer.unref?.();
+  watches.set(roomId, timer);
+}
+
+function unwatchCall(roomId: string) {
+  const timer = state.callWatches?.get(roomId);
+  if (timer) clearInterval(timer);
+  state.callWatches?.delete(roomId);
+}
+
+/**
+ * Info: (20261209 - Luphia)
+ * 有人掛斷 (POST call/leave)：不等 LiveKit webhook，立即把這個人移出名單；發起人在接通前掛斷時，所有裝置立即停止響鈴
+ * 回傳更新後的人數
+ */
+export function leaveCallPresence(roomId: string, identity: string): number | null {
+  const call = state.calls.get(roomId);
+  if (!call || !call.participants.some(p => p.identity === identity)) return null;
+  const participants = call.participants.filter(p => p.identity !== identity);
+  updateCallPresence(roomId, participants, call.source);
+  return participants.length;
 }
 
 /**

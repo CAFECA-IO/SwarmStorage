@@ -1,13 +1,14 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { ApiCode } from '@/lib/status';
 import { memberHeaders } from '@/lib/member';
+import { CALL_RING_TIMEOUT_MS } from '@/lib/call_format';
 import type { ICallSummary, IRoomSummary, TDeclineReason, TInboxEvent } from '@/lib/room_inbox';
 
 /**
  * Info: (20261209 - Luphia)
  * 帳戶層級的收件匣 (瀏覽器端，整個分頁共用一份；以 CAFECA 登入時啟用)：
  * - 打開時讀取摘要，之後以 /api/v1/me/rooms/events 接收新訊息、已讀、通話 (同網域，靠登入 cookie)
- * - 來電 (call.ringing)：畫面提示、鈴聲 (預設開啟，最多 45 秒)、分頁在背景時送出瀏覽器通知 (使用者開啟後)
+ * - 來電 (call.ringing)：畫面提示、鈴聲 (預設開啟)；響鈴 60 秒逾時 (伺服器推送 ringing: false，本機也會計時)、分頁在背景時送出瀏覽器通知 (使用者開啟後)
  * - 拒接：POST /api/v1/room/:id/call/decline (帶 callId)；其他裝置與分頁同步停止響鈴
  * - 接聽：一般房間開啟房間的通話畫面 (正在看這間房時直接開啟，否則前往 /room/:id?call=1)；CAFECA Room 只能在外部服務接聽
  */
@@ -29,7 +30,6 @@ export interface IInboxState {
 export const OPEN_CALL_EVENT = 'drophere:open-call';
 const PREFS_STORAGE = 'drophere.callAlerts';
 const RETRY_MS = 5000;
-const RING_MAX_MS = 45 * 1000;
 
 const EMPTY: IInboxState = { loaded: false, rooms: [], unread: 0, muted: [], prefs: { sound: true, browser: false }, permission: 'unsupported', busy: [], error: '' };
 
@@ -84,7 +84,7 @@ const updateRoom = (roomId: string, patch: (room: TInboxRoom) => TInboxRoom) => 
   setState({ rooms: state.rooms.map(r => (r.room === roomId ? patch(r) : r)) });
 };
 
-const NO_CALL: ICallSummary = { active: false, id: null, participants: 0, startedAt: null, startedBy: null, joined: false, declined: false, ringing: false, declines: [] };
+const NO_CALL: ICallSummary = { active: false, id: null, participants: 0, startedAt: null, startedBy: null, joined: false, declined: false, ringing: false, ringsUntil: null, declines: [], answeredAt: null, awaiting: 0 };
 
 function onEvent(event: TInboxEvent) {
   switch (event.type) {
@@ -175,9 +175,15 @@ function stop() {
 
 // ---------------------------------------------------------------- 來電提示
 
-export const ringingRooms = (s: IInboxState) => s.rooms.filter(r => r.call?.ringing && r.call.id && !s.muted.includes(r.call.id));
-
+// Info: (20261209 - Luphia) 響鈴逾時由伺服器推送 (ringing: false)；本機另以第一次看到的時間起算 60 秒作為保險 (不依賴兩端時鐘一致)
 const ringStarted = new Map<string, number>();
+const ringFresh = (id: string, now: number) => now - (ringStarted.get(id) ?? now) < CALL_RING_TIMEOUT_MS;
+
+export const ringingRooms = (s: IInboxState) => {
+  const now = Date.now();
+  return s.rooms.filter(r => r.call?.ringing && r.call.id && !s.muted.includes(r.call.id) && ringFresh(r.call.id, now));
+};
+
 const browserNotices = new Map<string, Notification>();
 let ringer: { ctx: AudioContext; timer: ReturnType<typeof setInterval> } | null = null;
 
@@ -225,23 +231,30 @@ function stopRinging() {
 
 const callerOf = (r: TInboxRoom) => r.call?.startedBy?.name || 'Someone';
 
+let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+
 function syncAlerts() {
   if (typeof window === 'undefined') return;
-  const ringing = ringingRooms(state);
-  const ids = new Set(ringing.map(r => r.call!.id!));
   const now = Date.now();
-  ringing.forEach(r => {
-    if (!ringStarted.has(r.call!.id!)) ringStarted.set(r.call!.id!, now);
+  // Info: (20261209 - Luphia) 記下每一通第一次響鈴的時間；結束的通話移除 (同一通不會重新計時)
+  const active = new Set(state.rooms.filter(r => r.call?.ringing && r.call.id).map(r => r.call!.id!));
+  active.forEach(id => {
+    if (!ringStarted.has(id)) ringStarted.set(id, now);
   });
   [...ringStarted.keys()].forEach(id => {
-    if (!ids.has(id)) ringStarted.delete(id);
+    if (!active.has(id)) ringStarted.delete(id);
   });
-  // Info: (20261209 - Luphia) 鈴聲：有來電、開啟鈴聲、這通還沒響超過 45 秒
-  const fresh = ringing.some(r => now - (ringStarted.get(r.call!.id!) ?? now) < RING_MAX_MS);
-  if (fresh && state.prefs.sound) {
-    startRinging();
-    setTimeout(syncAlerts, RING_MAX_MS + 100);
-  } else stopRinging();
+  const ringing = ringingRooms(state);
+  const ids = new Set(ringing.map(r => r.call!.id!));
+  // Info: (20261209 - Luphia) 響鈴時間到時重新整理 (關閉來電卡片、鈴聲與瀏覽器通知)
+  if (expiryTimer) clearTimeout(expiryTimer);
+  expiryTimer = null;
+  if (ringing.length) {
+    const next = Math.min(...ringing.map(r => (ringStarted.get(r.call!.id!) ?? now) + CALL_RING_TIMEOUT_MS)) - now;
+    expiryTimer = setTimeout(() => setState({}), Math.max(0, next) + 100);
+  }
+  if (ringing.length && state.prefs.sound) startRinging();
+  else stopRinging();
   // Info: (20261209 - Luphia) 瀏覽器通知：分頁在背景時；來電結束、拒接或接聽後關閉
   ringing.forEach(r => {
     const id = r.call!.id!;

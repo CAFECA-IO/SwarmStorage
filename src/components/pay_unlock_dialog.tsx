@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import DialogShell from '@/components/dialog_shell';
-import { LockIcon, XIcon } from '@/components/icons';
+import { LockIcon, XIcon, CheckIcon } from '@/components/icons';
 import type { ILariaMetadata } from '@/lib/file_operator';
 import type { IRoomSettings } from '@/lib/room_store';
 import { formatBytes } from '@/lib/utils';
@@ -91,7 +91,12 @@ export default function PayUnlockDialog({ roomId, password, settings, files, onU
             <h2 className="truncate text-[17px] font-bold text-white">Unlock {settings.name}</h2>
             <p className="text-xs text-slate-400">
               by {owner}
-              {paid.ownerVerified && <span className="text-emerald-300"> · ✓ ID verified with CAFECA</span>}
+              {paid.ownerVerified && (
+                <span className="text-emerald-300">
+                  {' '}
+                  · <CheckIcon className="inline-block h-3 w-3 align-[-1px]" /> ID verified with CAFECA
+                </span>
+              )}
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 hover:bg-white/5">

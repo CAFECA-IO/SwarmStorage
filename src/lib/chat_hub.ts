@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'crypto';
 import type { IPdfFitJob } from '@/lib/pdf_fit_plan';
+import type { ICallEnded } from '@/lib/room_inbox';
 import { uploaderIdFor } from '@/lib/room_access';
 import { appendMessage, forgetRoomMessages, messagesForJoin, saveLocationImage, type IMessageLocation } from '@/lib/chat_store';
 
@@ -95,7 +96,18 @@ export type TChatEvent =
   | { type: 'room-settings'; settings: Record<string, unknown> }
   | { type: 'call'; participants: number }
   // Info: (20261209 - Luphia) 有人拒接 (通話中與房內的人看得到；callId 對應收件匣的 call.id)
-  | { type: 'call-declined'; callId: string; by: { identity: string; name: string; reason: 'declined' | 'busy'; at: number } }
+  | { type: 'call-declined'; callId: string; by: { identity: string; name: string; reason: 'declined' | 'busy'; at: number }; awaiting: number }
+  // Info: (20261209 - Luphia) 通話結束：結果與通話時長 (毫秒；沒接通為 null)
+  | {
+      type: 'call-ended';
+      callId: string;
+      startedBy: { identity: string; name: string };
+      startedAt: number;
+      answeredAt: number | null;
+      endedAt: number;
+      duration: number | null;
+      outcome: 'answered' | 'declined' | 'unanswered';
+    }
   | { type: 'message'; message: IChatMessage }
   | { type: 'presence'; action: 'join' | 'leave'; member: IChatMember; online: number }
   | { type: 'expired' }
@@ -721,8 +733,14 @@ export function announceCall(roomId: string, participants: number) {
   broadcast(roomId, { type: 'call', participants });
 }
 
-export function announceCallDeclined(roomId: string, callId: string, by: { identity: string; name: string; reason: 'declined' | 'busy'; at: number }) {
-  broadcast(roomId, { type: 'call-declined', callId, by });
+// Info: (20261209 - Luphia) awaiting：還在響鈴的人數；沒接通且為 0 時發起人的網頁自動掛斷
+export function announceCallDeclined(roomId: string, callId: string, by: { identity: string; name: string; reason: 'declined' | 'busy'; at: number }, awaiting: number) {
+  broadcast(roomId, { type: 'call-declined', callId, by, awaiting });
+}
+
+export function announceCallEnded(ended: ICallEnded) {
+  const { room, ...rest } = ended;
+  broadcast(room, { type: 'call-ended', ...rest });
 }
 
 export function uploadingCount(roomId: string): number {

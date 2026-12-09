@@ -319,3 +319,45 @@ export const VolumeOffIcon = noticeIcon(
     <path d="m16 9 6 6" />
   </>
 );
+
+// Info: (20261209 - Luphia) 介面不使用 emoji 或符號字元 (✓ → ← ↑ ↓ ↗ ● ×)，一律以 SVG 線稿繪製
+export const CheckIcon = noticeIcon(<path d="M20 6 9 17l-5-5" />);
+export const ArrowRightIcon = noticeIcon(
+  <>
+    <path d="M5 12h14" />
+    <path d="m12 5 7 7-7 7" />
+  </>
+);
+export const ArrowLeftIcon = noticeIcon(
+  <>
+    <path d="M19 12H5" />
+    <path d="m12 19-7-7 7-7" />
+  </>
+);
+export const ArrowUpIcon = noticeIcon(
+  <>
+    <path d="M12 19V5" />
+    <path d="m5 12 7-7 7 7" />
+  </>
+);
+export const ArrowDownIcon = noticeIcon(
+  <>
+    <path d="M12 5v14" />
+    <path d="m19 12-7 7-7-7" />
+  </>
+);
+export const ArrowUpRightIcon = noticeIcon(
+  <>
+    <path d="M7 17 17 7" />
+    <path d="M7 7h10v10" />
+  </>
+);
+export const DotIcon = noticeIcon(<circle cx="12" cy="12" r="4" fill="currentColor" />);
+export const MarkdownIcon = noticeIcon(
+  <>
+    <rect x="2" y="5" width="20" height="14" rx="2" />
+    <path d="M6 15V9l2.5 3L11 9v6" />
+    <path d="M16.5 9v6" />
+    <path d="m14 12.5 2.5 2.5 2.5-2.5" />
+  </>
+);

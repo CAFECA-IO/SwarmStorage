@@ -9,6 +9,8 @@ import { fetchSeller, updateSeller, usePayment, verifyPayout, type ISellerState 
 import { DAY_MS, GB, MIN_ACCESS_PRICE, PAID_MIN_DAYS, ROOM_PLANS, formatAmount, parseAmount, shortAddress, splitAccessPrice, PAY_TOKEN } from '@/lib/pay_plans';
 import { PayStatus, PhoneQr, TxLink, WalletButtons } from '@/components/pay_widgets';
 import ToggleSwitch from '@/components/toggle_switch';
+import { formatBytes } from '@/lib/utils';
+import { CheckIcon, ArrowRightIcon } from '@/components/icons';
 
 /**
  * Info: (20261120 - Luphia)
@@ -156,7 +158,7 @@ function SetupStep({ n, state, title, children }: { n: number; state: TStepState
         aria-hidden="true"
         className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${state === 'done' ? 'bg-emerald-500 text-emerald-950' : state === 'current' ? 'bg-violet-500 text-white' : 'border border-slate-600 text-slate-400'}`}
       >
-        {state === 'done' ? '✓' : n}
+        {state === 'done' ? <CheckIcon className="h-3.5 w-3.5" /> : n}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <p className={`text-[13px] font-semibold ${state === 'todo' ? 'text-slate-400' : 'text-slate-100'}`}>
@@ -258,7 +260,12 @@ function SellerSection({ roomId, password, settings, files, now, onChanged }: IR
           className="h-10 w-28 rounded-[10px] border border-violet-600 bg-[#020617] px-3 font-mono text-base font-bold text-white focus:outline-none focus:ring-2 focus:ring-violet-500/60"
         />
         USDC
-        {priceNote && <span className="text-emerald-300">✓ {priceNote}</span>}
+        {priceNote && (
+          <span className="inline-flex items-center gap-1 text-emerald-300">
+            <CheckIcon className="h-3.5 w-3.5" />
+            {priceNote}
+          </span>
+        )}
       </label>
       <p className="text-[11px] text-slate-400">
         {split ? `You receive ${formatAmount(split.owner)} per sale · DropHere fee ${formatAmount(split.fee)}` : `Enter a price of at least ${formatAmount(MIN_ACCESS_PRICE)}`}
@@ -266,8 +273,11 @@ function SellerSection({ roomId, password, settings, files, now, onChanged }: IR
     </div>
   );
 
+  // Info: (20261209 - Luphia) 每個檔案一個開關決定是否免費預覽；fieldset 預設 min-width 為內容寬度，長檔名會撐破手機版面，需 min-w-0
+  const togglePreview = (filename: string, on: boolean) =>
+    save({ previewFiles: on ? [...paid.previewFiles.filter(n => n !== filename), filename] : paid.previewFiles.filter(n => n !== filename) });
   const previews = (
-    <fieldset className="m-0 flex flex-col gap-2 border-0 p-0 text-xs text-slate-200">
+    <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0 text-xs text-slate-200">
       <legend className="mb-1.5 p-0 text-xs font-bold">Free before paying</legend>
       <ToggleSwitch
         id="paid-preview-names"
@@ -280,19 +290,23 @@ function SellerSection({ roomId, password, settings, files, now, onChanged }: IR
       {rootFiles.length === 0 ? (
         <p className="text-[11px] text-slate-400">Upload files to choose some as free previews.</p>
       ) : (
-        rootFiles.map(f => (
-          <label key={f.filename} className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              aria-label={`${f.filename} as a free preview`}
-              checked={paid.previewFiles.includes(f.filename)}
-              disabled={busy}
-              onChange={e => save({ previewFiles: e.target.checked ? [...paid.previewFiles, f.filename] : paid.previewFiles.filter(n => n !== f.filename) })}
-              className="h-4 w-4 accent-violet-500"
-            />
-            <span className="min-w-0 truncate">{f.filename} · free preview</span>
-          </label>
-        ))
+        <div className="flex min-w-0 flex-col border-t border-white/10 pt-1">
+          <p className="pb-1 pt-1.5 text-[11px] text-slate-400">Turn on the files visitors can open for free.</p>
+          {rootFiles.map((f, i) => {
+            const on = paid.previewFiles.includes(f.filename);
+            return (
+              <ToggleSwitch
+                key={f.filename}
+                id={`paid-preview-file-${i}`}
+                label={f.filename}
+                description={`${formatBytes(f.originalFileSize)} · ${on ? 'Free preview' : 'Paid only'}`}
+                checked={on}
+                disabled={busy}
+                onChange={next => togglePreview(f.filename, next)}
+              />
+            );
+          })}
+        </div>
       )}
     </fieldset>
   );
@@ -318,7 +332,10 @@ function SellerSection({ roomId, password, settings, files, now, onChanged }: IR
         {priceField}
         {paid.payout && (
           <p className="text-[11px] text-slate-400">
-            Paid to <span className="font-mono text-slate-200">{shortAddress(paid.payout)}</span> <span className="text-emerald-300">✓ proven by your signature</span>
+            Paid to <span className="font-mono text-slate-200">{shortAddress(paid.payout)}</span> <span className="inline-flex items-center gap-1 text-emerald-300">
+              <CheckIcon className="h-3 w-3" />
+              proven by your signature
+            </span>
           </p>
         )}
         {previews}
@@ -326,8 +343,8 @@ function SellerSection({ roomId, password, settings, files, now, onChanged }: IR
         <div className="flex items-center gap-2 border-t border-white/10 pt-3">
           <p className="flex-1 text-xs text-slate-300">
             {state.totals.count} {state.totals.count === 1 ? 'sale' : 'sales'} · you received <span className="font-mono text-emerald-300">{formatAmount(state.totals.received)} USDC</span>
-            <Link href="/earnings" className="ml-2 font-semibold text-blue-300 hover:underline">
-              All rooms →
+            <Link href="/earnings" className="ml-2 inline-flex items-center gap-1 font-semibold text-blue-300 hover:underline">
+              All rooms <ArrowRightIcon className="h-3 w-3" />
             </Link>
           </p>
           {state.totals.count > 0 && (

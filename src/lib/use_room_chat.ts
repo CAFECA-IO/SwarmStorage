@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { IChatMember, IChatMessage, IUploadStatus, TChatEvent } from '@/lib/chat_hub';
 import { ApiCode } from '@/lib/status';
 import { memberHeaders } from '@/lib/member';
+import { formatCallDuration } from '@/lib/call_format';
 
 /**
  * Info: (20261105 - Luphia)
@@ -296,8 +297,12 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
       } else if (event.type === 'call') {
         setCallParticipants(event.participants);
       } else if (event.type === 'call-declined') {
-        // Info: (20261209 - Luphia) 外部服務或其他裝置拒接來電：在聊天中提示 (發起人可決定是否掛斷)
+        // Info: (20261209 - Luphia) 外部服務或其他裝置拒接來電：在聊天中提示 (沒人可接時發起人的通話畫面自動掛斷，見 use_room_call)
         system(`${event.by.name} ${event.by.reason === 'busy' ? 'is busy and declined the call' : 'declined the call'}`);
+      } else if (event.type === 'call-ended') {
+        // Info: (20261209 - Luphia) 通話結束：接通過的顯示通話時長；沒接通的顯示未接 (拒接已另外提示)
+        if (event.outcome === 'answered' && event.duration !== null) system(`Call ended · ${formatCallDuration(event.duration)}`);
+        else if (event.outcome === 'unanswered') system(`${event.startedBy.name}’s call ended before anyone answered`);
       } else if (event.type === 'message') {
         noteMessage(event.message);
         push(asEntry(event.message));

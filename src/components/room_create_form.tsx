@@ -4,6 +4,7 @@ import { ApiCode } from '@/lib/status';
 import { addRecentRoom, memberHeaders } from '@/lib/member';
 import { useAuth } from '@/lib/use_auth';
 import { PAID_MIN_DAYS, ROOM_PLANS, formatAmount, parseAmount, splitAccessPrice } from '@/lib/pay_plans';
+import { CheckIcon, ChevronRightIcon } from '@/components/icons';
 
 interface IPayPublicConfig {
   enabled: boolean;
@@ -246,7 +247,9 @@ export default function RoomCreateForm({ variant, onCreated, onCancel }: IRoomCr
             </span>
           </label>
           {kycOk ? (
-            <p className="text-xs text-emerald-300">✓ Signed in with CAFECA{auth.user?.handle ? ` as @${auth.user.handle}` : ''} · ID verified</p>
+            <p className="flex items-center gap-1 text-xs text-emerald-300">
+              <CheckIcon className="h-3.5 w-3.5 shrink-0" />
+              Signed in with CAFECA{auth.user?.handle ? ` as @${auth.user.handle}` : ''} · ID verified</p>
           ) : (
             <p className="text-xs text-amber-200">
               {auth.user ? 'Your CAFECA account needs ID verification to charge for access. Verify in CAFECA, then ' : 'Sign in with CAFECA (ID verified) to charge for access. '}
@@ -256,7 +259,7 @@ export default function RoomCreateForm({ variant, onCreated, onCancel }: IRoomCr
             </p>
           )}
           <p className="text-[11px] leading-5 text-slate-400">
-            After creating, finish in Room settings → Sell access: keep the room at least {PAID_MIN_DAYS} days (from {formatAmount(cheapest.price).replace(/\.00$/, '')} USDC), add the Solana address that receives your payments, then turn sales on. Only you can add files to a paid room.
+            After creating, finish in Room settings <ChevronRightIcon className="inline-block h-3 w-3 align-[-2px]" /> Sell access: keep the room at least {PAID_MIN_DAYS} days (from {formatAmount(cheapest.price).replace(/\.00$/, '')} USDC), add the Solana address that receives your payments, then turn sales on. Only you can add files to a paid room.
           </p>
         </>
       )}

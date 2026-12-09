@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DisconnectReason, Room, RoomEvent, VideoPresets, type RoomOptions } from 'livekit-client';
 import { ApiCode } from '@/lib/status';
+import type { TChatEvent } from '@/lib/chat_hub';
+import { CALL_RING_TIMEOUT_MS } from '@/lib/call_format';
 
 export type TCallState = 'idle' | 'joining' | 'connected' | 'reconnecting';
 
@@ -10,6 +12,11 @@ export interface ICallInfo {
   maxParticipants: number;
 }
 
+// Info: (20261209 - Luphia) 通話結束後顯示的結果：接通過 (通話時長)、對方拒接、接通前自己掛斷
+export type TCallEnd = { kind: 'ended'; duration: number } | { kind: 'declined'; name: string; busy: boolean } | { kind: 'cancelled' } | { kind: 'no-answer' };
+
+const endResultOf = (answeredAt: number | null): TCallEnd => (answeredAt ? { kind: 'ended', duration: Date.now() - answeredAt } : { kind: 'cancelled' });
+
 interface IUseRoomCallOptions {
   roomId: string;
   // Info: (20261106 - Luphia) 房間聊天 token (通過房間存取檢查後才有)
@@ -17,6 +24,8 @@ interface IUseRoomCallOptions {
   chatReady: boolean;
   // Info: (20261106 - Luphia) 伺服器推送的通話人數 (LiveKit webhook)
   pushedParticipants: number | null;
+  // Info: (20261209 - Luphia) 房間聊天串流的原始事件 (call-declined)
+  subscribe: (listener: (event: TChatEvent) => void) => () => void;
 }
 
 // Info: (20261106 - Luphia) 未收到推送時，每 30 秒更新一次通話人數
@@ -70,13 +79,22 @@ const mediaErrorMessage = (kind: 'microphone' | 'camera', err: unknown): string 
  * Info: (20261106 - Luphia)
  * 房間視訊會議 (共用 LiveKit)：取得入場憑證、連線、離開；Room 只在加入時建立
  */
-export function useRoomCall({ roomId, getChatToken, chatReady, pushedParticipants }: IUseRoomCallOptions) {
+export function useRoomCall({ roomId, getChatToken, chatReady, pushedParticipants, subscribe }: IUseRoomCallOptions) {
   const [room, setRoom] = useState<Room | null>(null);
   const [state, setState] = useState<TCallState>('idle');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [info, setInfo] = useState<ICallInfo | null>(null);
+  const [ended, setEnded] = useState<TCallEnd | null>(null);
   const roomRef = useRef<Room | null>(null);
+  // Info: (20261209 - Luphia) 接通時間：加入時已有人或之後第一個人加入時記下 (通話時長由此起算)
+  const answeredAtRef = useRef<number | null>(null);
+  // Info: (20261209 - Luphia) 響鈴逾時：自己發起 (加入時沒有別人) 且 60 秒內沒人接就掛斷
+  const ringTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearRingTimer = () => {
+    if (ringTimerRef.current) clearTimeout(ringTimerRef.current);
+    ringTimerRef.current = null;
+  };
   const tokenRef = useRef(getChatToken);
   useEffect(() => {
     tokenRef.current = getChatToken;
@@ -104,13 +122,55 @@ export function useRoomCall({ roomId, getChatToken, chatReady, pushedParticipant
     };
   }, [chatReady, fetchStatus]);
 
+  // Info: (20261209 - Luphia) 通知伺服器掛斷 (不等 LiveKit webhook)：對方立即停止響鈴；keepalive 讓關閉分頁時也送得出去
+  const sendLeave = useCallback(() => {
+    const token = tokenRef.current();
+    if (!token) return;
+    fetch(`/api/v1/room/${roomId}/call/leave`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => undefined);
+  }, [roomId]);
+
+  // Info: (20261209 - Luphia) 結束通話並記下結果 (自己掛斷、對方拒接、其他人都離開)
+  const finish = useCallback(
+    (result: TCallEnd | null) => {
+      const current = roomRef.current;
+      if (!current) return;
+      clearRingTimer();
+      roomRef.current = null;
+      answeredAtRef.current = null;
+      setRoom(null);
+      setState('idle');
+      current.disconnect();
+      sendLeave();
+      setEnded(result);
+    },
+    [sendLeave]
+  );
+
   // Info: (20261106 - Luphia) 離開頁面時結束通話
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const onPageHide = () => {
+      if (roomRef.current) sendLeave();
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      clearRingTimer();
+      if (roomRef.current) sendLeave();
       roomRef.current?.disconnect();
       roomRef.current = null;
-    },
-    []
+    };
+  }, [sendLeave]);
+
+  // Info: (20261209 - Luphia) 有人拒接：還沒接通、只剩自己、也沒有其他人在響鈴時自動掛斷並退出通話畫面
+  useEffect(
+    () =>
+      subscribe(event => {
+        if (event.type !== 'call-declined') return;
+        const current = roomRef.current;
+        if (!current || answeredAtRef.current || current.remoteParticipants.size > 0 || event.awaiting > 0) return;
+        finish({ kind: 'declined', name: event.by.name, busy: event.by.reason === 'busy' });
+      }),
+    [subscribe, finish]
   );
 
   const join = useCallback(
@@ -124,6 +184,8 @@ export function useRoomCall({ roomId, getChatToken, chatReady, pushedParticipant
       setState('joining');
       setError('');
       setNotice('');
+      setEnded(null);
+      answeredAtRef.current = null;
       try {
         const res = await fetch(`/api/v1/room/${roomId}/call/token`, {
           method: 'POST',
@@ -137,15 +199,37 @@ export function useRoomCall({ roomId, getChatToken, chatReady, pushedParticipant
         next
           .on(RoomEvent.Reconnecting, () => setState('reconnecting'))
           .on(RoomEvent.Reconnected, () => setState('connected'))
+          .on(RoomEvent.ParticipantConnected, () => {
+            if (roomRef.current !== next || answeredAtRef.current) return;
+            answeredAtRef.current = Date.now();
+            clearRingTimer();
+          })
+          // Info: (20261209 - Luphia) 接通後其他人都離開：通話結束，自動掛斷並顯示通話時長
+          .on(RoomEvent.ParticipantDisconnected, () => {
+            if (roomRef.current !== next || !answeredAtRef.current || next.remoteParticipants.size > 0) return;
+            finish(endResultOf(answeredAtRef.current));
+          })
           .on(RoomEvent.Disconnected, reason => {
             if (roomRef.current !== next) return;
+            const result = answeredAtRef.current ? endResultOf(answeredAtRef.current) : null;
+            clearRingTimer();
             roomRef.current = null;
+            answeredAtRef.current = null;
             setRoom(null);
             setState('idle');
             const message = disconnectMessage(reason);
             if (message) setNotice(message);
+            if (result) setEnded(result);
           });
         await next.connect(data.payload.url, data.payload.token);
+        if (next.remoteParticipants.size > 0) answeredAtRef.current = Date.now();
+        else {
+          clearRingTimer();
+          ringTimerRef.current = setTimeout(() => {
+            ringTimerRef.current = null;
+            if (roomRef.current === next && !answeredAtRef.current && next.remoteParticipants.size === 0) finish({ kind: 'no-answer' });
+          }, CALL_RING_TIMEOUT_MS);
+        }
         setRoom(next);
         setState('connected');
 
@@ -158,6 +242,7 @@ export function useRoomCall({ roomId, getChatToken, chatReady, pushedParticipant
         }
         if (problems.length) setNotice(problems.join(' '));
       } catch (err) {
+        if (roomRef.current) sendLeave();
         roomRef.current?.disconnect();
         roomRef.current = null;
         setRoom(null);
@@ -165,17 +250,13 @@ export function useRoomCall({ roomId, getChatToken, chatReady, pushedParticipant
         setError(err instanceof Error ? err.message : 'Could not join the call');
       }
     },
-    [roomId]
+    [roomId, finish, sendLeave]
   );
 
   const leave = useCallback(() => {
-    const current = roomRef.current;
-    roomRef.current = null;
-    setRoom(null);
-    setState('idle');
-    current?.disconnect();
+    finish(endResultOf(answeredAtRef.current));
     fetchStatus();
-  }, [fetchStatus]);
+  }, [finish, fetchStatus]);
 
   const moderate = useCallback(
     async (identity: string, action: 'mute' | 'remove') => {
@@ -206,6 +287,8 @@ export function useRoomCall({ roomId, getChatToken, chatReady, pushedParticipant
     error,
     notice,
     clearNotice: useCallback(() => setNotice(''), []),
+    ended,
+    clearEnded: useCallback(() => setEnded(null), []),
     enabled: info?.enabled ?? false,
     participants,
     maxParticipants: info?.maxParticipants ?? 0,

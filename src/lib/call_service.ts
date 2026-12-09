@@ -83,16 +83,23 @@ export async function listCallParticipants(config: ICallConfig, roomId: string):
   try {
     const list = await clientFor(config).listParticipants(callRoomName(config, roomId));
     return list.map(p => ({ identity: p.identity, name: p.name, joinedAt: Number(p.joinedAt ?? 0) * 1000 || undefined }));
-  } catch {
+  } catch (error) {
     // Info: (20261106 - Luphia) 房間尚未建立時 LiveKit 回傳 not found
-    return [];
+    // Info: (20261209 - Luphia) 其他錯誤 (LiveKit 暫時無法連線) 往外拋：不能當成「沒有人」而誤判通話結束
+    if (isNotFound(error)) return [];
+    throw error;
   }
 }
+
+const isNotFound = (error: unknown) => {
+  const e = error as { code?: unknown; status?: unknown; message?: unknown };
+  return e?.code === 'not_found' || e?.status === 404 || (typeof e?.message === 'string' && /not.?found/i.test(e.message));
+};
 
 export async function callParticipantCount(config: ICallConfig, roomId: string): Promise<number> {
   const cached = state.status.get(roomId);
   if (cached && Date.now() - cached.at < STATUS_CACHE_MS) return cached.participants;
-  const participants = (await listCallParticipants(config, roomId)).length;
+  const participants = (await listCallParticipants(config, roomId).catch(() => [])).length;
   state.status.set(roomId, { at: Date.now(), participants });
   return participants;
 }

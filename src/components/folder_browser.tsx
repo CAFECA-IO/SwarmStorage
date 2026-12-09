@@ -5,6 +5,7 @@ import { getExtension, getFileKind } from '@/lib/file_types';
 import { formatBytes } from '@/lib/utils';
 import { baseName, listChildren, parentOf, type IFolderSummary } from '@/lib/folder_tree';
 import FileActionsMenu, { type IFileAction } from '@/components/file_actions_menu';
+import { XIcon } from '@/components/icons';
 
 /**
  * Info: (20261108 - Luphia)
@@ -306,7 +307,7 @@ export function ColumnBrowser({
           Download “{baseName(path)}” · .zip
         </button>
         <button type="button" onClick={onClose} aria-label="Close folder" className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10">
-          ×
+          <XIcon className="h-4 w-4" />
         </button>
       </div>
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import AccountButton from '@/components/account_button';
-import { DownloadIcon, ExternalIcon, WalletIcon } from '@/components/icons';
+import { DownloadIcon, ExternalIcon, WalletIcon, DotIcon, CheckIcon } from '@/components/icons';
 import { timeAgo } from '@/components/notification_bell';
 import { ApiCode } from '@/lib/status';
 import { formatAmount, shortAddress } from '@/lib/pay_plans';
@@ -100,7 +100,12 @@ function ReceivedChart({ data }: { data: IEarnings }) {
 const statusChip = (room: IOwnerRoom) => {
   if (room.status === 'selling') {
     if (room.stopsInDays !== null && room.stopsInDays <= 7) return <span className="text-amber-300">Stops selling in {room.stopsInDays < 1 ? 'under a day' : `${room.stopsInDays} d`}</span>;
-    return <span className="text-violet-300">● Selling</span>;
+    return (
+      <span className="inline-flex items-center gap-1 text-violet-300">
+        <DotIcon className="h-3 w-3" />
+        Selling
+      </span>
+    );
   }
   if (room.status === 'stopped') return <span className="text-red-300">Not on sale · under 30 days left</span>;
   if (room.status === 'setup') return <span className="text-slate-400">Setting up</span>;
@@ -254,7 +259,9 @@ function SummaryCards({ data }: { data: IEarnings }) {
               <span className="font-mono font-semibold text-white" title={p.address}>
                 {shortAddress(p.address)}
               </span>
-              <span className="ml-2 text-xs text-emerald-300">✓ Verified · {p.rooms === 1 ? '1 room' : `${p.rooms} rooms`}</span>
+              <span className="ml-2 inline-flex items-center gap-1 text-xs text-emerald-300">
+                <CheckIcon className="h-3 w-3" />
+                Verified · {p.rooms === 1 ? '1 room' : `${p.rooms} rooms`}</span>
             </p>
           ))
         )}

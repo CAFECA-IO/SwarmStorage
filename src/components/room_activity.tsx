@@ -6,7 +6,7 @@ import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import Link from 'next/link';
 import FileActionsMenu, { type IFileAction } from '@/components/file_actions_menu';
 import RoomSharePanel from '@/components/room_share_panel';
-import { GearIcon, LockIcon, ShareIcon, UploadIcon } from '@/components/icons';
+import { GearIcon, LockIcon, ShareIcon, UploadIcon, ArrowLeftIcon } from '@/components/icons';
 import { formatAmount } from '@/lib/pay_plans';
 import { BundleUploadCard, ColumnBrowser, etaOf, FolderCard, LiveDot, motionText, percentOf, UploadControls, uploadFraction, type IUploadControl } from '@/components/folder_browser';
 import { useUploadMotion } from '@/lib/use_upload_motion';
@@ -441,8 +441,9 @@ export default function RoomActivity({
       <div className="mx-auto flex max-w-5xl flex-col gap-6">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <Link href="/" className="text-xs text-slate-400 hover:text-slate-200">
-              ← All rooms
+            <Link href="/" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
+              <ArrowLeftIcon className="h-3.5 w-3.5" />
+              All rooms
             </Link>
             <h1 className="mt-1.5 text-2xl font-bold text-slate-100">
               {roomName} <span className="font-mono text-sm font-normal text-slate-400">#{roomId}</span>

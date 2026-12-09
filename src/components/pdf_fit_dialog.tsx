@@ -20,6 +20,7 @@ import {
   type TFitLevel,
 } from '@/lib/pdf_fit_plan';
 import type { IFitSettings } from '@/lib/pdf_fit_client';
+import { ArrowRightIcon } from '@/components/icons';
 
 /**
  * Info: (20261120 - Luphia)
@@ -179,12 +180,12 @@ export function FitPipeline({ analysis, settings, parts }: { analysis: IPdfAnaly
         <div className="h-8 rounded-lg bg-red-900 sm:h-11" />
         <p className="mt-1.5 text-[11px] text-red-300 sm:text-xs">Original · {formatSize(analysis.size)}</p>
       </div>
-      <span aria-hidden="true" className="text-center text-slate-500">→</span>
+      <ArrowRightIcon className="h-4 w-4 justify-self-center text-slate-500" />
       <div>
         <div className="h-8 rounded-lg bg-blue-700 sm:h-11" />
         <p className="mt-1.5 text-[11px] text-blue-300 sm:text-xs">{settings.level === 'none' ? 'Not compressed' : `Compressed · ~${formatSize(compressed)}`}</p>
       </div>
-      <span aria-hidden="true" className="text-center text-slate-500">→</span>
+      <ArrowRightIcon className="h-4 w-4 justify-self-center text-slate-500" />
       <div>
         <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${shown}, minmax(0, 1fr))` }}>
           {Array.from({ length: shown }, (_, i) => (
