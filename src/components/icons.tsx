@@ -300,3 +300,22 @@ export const BoxIcon = noticeIcon(
 );
 export const ChevronRightIcon = noticeIcon(<path d="m9 18 6-6-6-6" />);
 export const ChevronLeftIcon = noticeIcon(<path d="m15 18-6-6 6-6" />);
+
+// Info: (20261209 - Luphia) 收件匣與來電
+export const ChatIcon = noticeIcon(<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />);
+export const PhoneIcon = callIcon(
+  <path d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.7.6 2.5a2 2 0 0 1-.4 2.1L8 9.6a16 16 0 0 0 6.4 6.4l1.3-1.3a2 2 0 0 1 2.1-.4c.8.3 1.6.5 2.5.6a2 2 0 0 1 1.7 2z" />
+);
+export const VolumeIcon = noticeIcon(
+  <>
+    <path d="M11 5 6 9H2v6h4l5 4z" />
+    <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+  </>
+);
+export const VolumeOffIcon = noticeIcon(
+  <>
+    <path d="M11 5 6 9H2v6h4l5 4z" />
+    <path d="m22 9-6 6" />
+    <path d="m16 9 6 6" />
+  </>
+);

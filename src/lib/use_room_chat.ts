@@ -91,6 +91,8 @@ interface IUseRoomChatOptions {
 const MAX_ENTRIES = 2000;
 // Info: (20261205 - Luphia) 心跳 25 秒一次；60 秒沒有任何事件視為連線卡住
 const STALE_MS = 60 * 1000;
+// Info: (20261209 - Luphia) 已讀位置合併送出的等待時間
+const READ_DELAY_MS = 800;
 const WATCHDOG_MS = 10 * 1000;
 // Info: (20261205 - Luphia) 回到前景或網路恢復時，超過這段時間沒有事件就立即重連
 const RESUME_CHECK_MS = 35 * 1000;
@@ -166,8 +168,29 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
       });
     // Info: (20261205 - Luphia) 已經有的最後一則訊息序號 (重連時只取之後的訊息)
     let lastMessage: number | null = null;
+    // Info: (20261209 - Luphia) 已讀位置 (帳戶收件匣)：房間頁面在前景時，讀到最新一則 (稍候合併送出)
+    let readSent = 0;
+    let readTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRead = () => {
+      if (readTimer || lastMessage === null || lastMessage <= readSent || document.visibilityState !== 'visible') return;
+      readTimer = setTimeout(() => {
+        readTimer = null;
+        const token = tokenRef.current;
+        const seq = lastMessage;
+        if (cancelled || !token || seq === null || seq <= readSent || document.visibilityState !== 'visible') return;
+        readSent = seq;
+        fetch(`/api/v1/room/${roomId}/chat/read`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ seq }),
+        }).catch(() => {
+          readSent = 0;
+        });
+      }, READ_DELAY_MS);
+    };
     const noteMessage = (m: IChatMessage) => {
       if (lastMessage === null || m.seq > lastMessage) lastMessage = m.seq;
+      scheduleRead();
     };
     const system = (text: string) => push({ kind: 'system', id: `sys-${Date.now()}-${Math.random()}`, text, at: Date.now() });
 
@@ -369,7 +392,9 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
       if (!cancelled && tokenRef.current) openStream(tokenRef.current);
     };
     const onResume = () => {
-      if (document.visibilityState === 'visible') reconnectIfStale(RESUME_CHECK_MS);
+      if (document.visibilityState !== 'visible') return;
+      reconnectIfStale(RESUME_CHECK_MS);
+      scheduleRead();
     };
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('online', onResume);
@@ -378,6 +403,7 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
 
     return () => {
       cancelled = true;
+      if (readTimer) clearTimeout(readTimer);
       if (retryTimer) clearTimeout(retryTimer);
       if (timers.watchdog) clearInterval(timers.watchdog);
       document.removeEventListener('visibilitychange', onResume);

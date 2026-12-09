@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/use_auth';
 import NotificationBell from '@/components/notification_bell';
+import InboxButton from '@/components/inbox_button';
 import { useOwnerNotices } from '@/lib/use_owner_notices';
 import { formatAmount } from '@/lib/pay_plans';
 
@@ -76,6 +77,7 @@ export default function AccountButton({ compact = false }: { compact?: boolean }
   const label = user.handle ? `@${user.handle}` : shortAccount(user.account);
   return (
     <div className={`flex items-center gap-2 ${compact ? 'w-full' : ''}`}>
+    <InboxButton enabled compact={compact} />
     <NotificationBell enabled compact={compact} />
     <div ref={rootRef} className={`relative ${compact ? 'min-w-0 flex-1' : ''}`}>
       <button

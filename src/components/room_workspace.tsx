@@ -23,6 +23,7 @@ import { ClockIcon, GearIcon, LockIcon, VideoIcon, XIcon } from '@/components/ic
 import { RoomAudioRenderer, RoomContext } from '@livekit/components-react';
 import { CallJoinPanel, CallMiniBar, CallStage } from '@/components/room_call';
 import { useRoomCall } from '@/lib/use_room_call';
+import { OPEN_CALL_EVENT } from '@/lib/use_inbox';
 import FilePreviewPane, { type IFileLoadState, type TViewMode } from '@/components/file_preview_pane';
 import FileInspector, { type IRepairState } from '@/components/file_inspector';
 import RoomChat from '@/components/room_chat';
@@ -56,6 +57,8 @@ interface IRoomWorkspaceProps {
   // Info: (20261122 - Luphia) 進房時開啟的側欄分頁 (建立收費房後直接到 Plan 完成設定)
   // Info: (20261124 - Luphia) 進房時開啟房間設定的分類 (plan：延長；sell：剛建立的收費房)
   initialPanel?: 'plan' | 'sell';
+  // Info: (20261209 - Luphia) 從來電提示接聽 (?call=1)：進房後開啟通話畫面
+  initialCall?: boolean;
   onExit: () => void;
 }
 
@@ -119,7 +122,7 @@ const DocEditor = dynamic(() => import('@/components/doc_editor'), {
   loading: () => <div className="flex flex-1 items-center justify-center font-mono text-sm text-slate-400 animate-pulse">Opening editor…</div>,
 });
 
-export default function RoomWorkspace({ roomId, initialPassword, initialFile, initialPanel, onExit }: IRoomWorkspaceProps) {
+export default function RoomWorkspace({ roomId, initialPassword, initialFile, initialPanel, initialCall = false, onExit }: IRoomWorkspaceProps) {
   const [files, setFiles] = useState<ILariaMetadata[] | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
@@ -306,8 +309,20 @@ export default function RoomWorkspace({ roomId, initialPassword, initialFile, in
     chatReady: chat.status === 'connected',
     pushedParticipants: chat.callParticipants,
   });
-  const [callOpen, setCallOpen] = useState(false);
+  const [callOpen, setCallOpen] = useState(initialCall);
   const inCall = call.room !== null;
+
+  // Info: (20261209 - Luphia) 來電提示按下「接聽」且正在看這間房：直接開啟通話畫面 (不重新載入頁面)
+  useEffect(() => {
+    const onOpenCall = (e: Event) => {
+      const detail = (e as CustomEvent<{ roomId: string; handled: boolean }>).detail;
+      if (detail?.roomId !== roomId) return;
+      detail.handled = true;
+      setCallOpen(true);
+    };
+    window.addEventListener(OPEN_CALL_EVENT, onOpenCall);
+    return () => window.removeEventListener(OPEN_CALL_EVENT, onOpenCall);
+  }, [roomId]);
 
   // Info: (20261120 - Luphia) 付款：房間延長、付費設定或銷售改變時重新讀取 (自己的權限可能改變)
   const fetchFilesRef = useRef<(password?: string) => Promise<void> | void>(() => undefined);

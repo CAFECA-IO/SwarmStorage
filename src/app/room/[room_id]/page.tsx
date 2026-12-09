@@ -27,6 +27,7 @@ export default function RoomPage() {
       initialPassword={initialPassword}
       initialFile={initialFile}
       initialPanel={initialPanel}
+      initialCall={searchParams.get('call') === '1'}
       onExit={() => router.push('/')}
     />
   );
