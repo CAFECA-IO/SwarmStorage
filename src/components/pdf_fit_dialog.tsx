@@ -46,11 +46,28 @@ export function partsFor(analysis: IPdfAnalysis, settings: IFitSettings): IPartP
 export function blockerOf(analysis: IPdfAnalysis, settings: IFitSettings, parts: IPartPlan[]): string | null {
   if (!(settings.limitMb >= MIN_LIMIT_MB && settings.limitMb <= MAX_LIMIT_MB)) return `Choose a size between ${MIN_LIMIT_MB} and ${MAX_LIMIT_MB} MB.`;
   if (settings.level === 'none' && analysis.size <= settings.limitMb * MB) return `${leaf(analysis.filename)} is already under ${formatLimit(settings.limitMb)}.`;
-  const single = parts.find(p => p.over && p.from === p.to);
+  const single = parts.find(p => p.over && p.from === p.to && !squeezable(analysis, settings, p.from));
   if (single) {
-    return `Page ${single.from + 1} alone is about ${formatSize(single.estimate)}${settings.level === 'none' ? '' : ' at this level'}. Choose ${settings.level === 'strong' ? 'a larger size' : 'stronger compression or a larger size'}.`;
+    const fixed = analysis.pageOther[single.from] ?? 0;
+    if (settings.level !== 'none' && fixed > 0) {
+      return `Page ${single.from + 1} has about ${formatSize(fixed)} that can't be compressed (text, fonts, drawings or unsupported images). Choose a larger size.`;
+    }
+    return `Page ${single.from + 1} alone is about ${formatSize(single.estimate)}. Choose a compression level or a larger size.`;
   }
   return null;
+}
+
+// Info: (20261209 - Luphia) 單頁超過上限但大部分是可壓縮的影像：製作時會只對這一頁加強壓縮
+function squeezable(analysis: IPdfAnalysis, settings: IFitSettings, page: number): boolean {
+  return settings.level !== 'none' && (analysis.pageImage[page] ?? 0) > 0 && (analysis.pageOther[page] ?? 0) + analysis.overhead < settings.limitMb * MB * 0.9;
+}
+
+// Info: (20261209 - Luphia) 提醒 (不擋開始)：需要額外壓縮的頁面
+export function noticeOf(analysis: IPdfAnalysis, settings: IFitSettings, parts: IPartPlan[]): string | null {
+  const pages = parts.filter(p => p.over && p.from === p.to && squeezable(analysis, settings, p.from)).map(p => p.from + 1);
+  if (pages.length === 0) return null;
+  const list = pages.length > 3 ? `${pages.slice(0, 3).join(', ')} and ${pages.length - 3} more` : pages.join(', ');
+  return `${pages.length === 1 ? 'Page' : 'Pages'} ${list} ${pages.length === 1 ? 'has' : 'have'} large images: ${pages.length === 1 ? 'its' : 'their'} images will be compressed more so each file stays under ${formatLimit(settings.limitMb)}.`;
 }
 
 export const startLabel = (settings: IFitSettings, count: number) =>
@@ -199,6 +216,7 @@ export default function PdfFitDialog({ filename, analysis, loadError, settings, 
   const dialogRef = useRef<HTMLElement>(null);
   const parts = useMemo(() => (analysis ? partsFor(analysis, settings) : []), [analysis, settings]);
   const blocker = analysis ? blockerOf(analysis, settings, parts) : null;
+  const notice = analysis && !blocker ? noticeOf(analysis, settings, parts) : null;
   const names = parts.length > 1 ? partNamesFor(filename, parts.length) : [leaf(compressedNameFor(filename))];
   const shownParts = parts.length > 6 ? parts.slice(0, 5) : parts;
 
@@ -316,6 +334,7 @@ export default function PdfFitDialog({ filename, analysis, loadError, settings, 
                 {blocker}
               </p>
             )}
+            {notice && <p className="rounded-[10px] border border-amber-500/40 bg-amber-950/30 px-3 py-2.5 text-xs text-amber-200">{notice}</p>}
 
             <div className="flex flex-wrap items-center gap-3">
               <p className="min-w-0 flex-1 basis-64 text-xs text-slate-400 sm:text-[13px]">

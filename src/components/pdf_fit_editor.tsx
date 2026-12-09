@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { FIT_LEVELS, MB, endsOf, estimateTotal, formatLimit, formatSize, pageRange, partNamesFor, partsFromEnds, planParts, type IPdfAnalysis } from '@/lib/pdf_fit_plan';
 import { fetchSample, type IFitSample, type IFitSettings } from '@/lib/pdf_fit_client';
-import { LevelPicker, LimitField, blockerOf, startLabel } from '@/components/pdf_fit_dialog';
+import { LevelPicker, LimitField, blockerOf, noticeOf, startLabel } from '@/components/pdf_fit_dialog';
 
 /**
  * Info: (20261120 - Luphia)
@@ -55,6 +55,7 @@ export default function PdfFitEditor({ roomId, getToken, filename, analysis, set
   const parts = useMemo(() => partsFromEnds(analysis, settings.level, limit, ends), [analysis, ends, limit, settings.level]);
   const names = partNamesFor(filename, parts.length);
   const blocker = blockerOf(analysis, settings, parts);
+  const notice = blocker ? null : noticeOf(analysis, settings, parts);
   const overCount = parts.filter(p => p.over).length;
   const pages = analysis.pages;
 
@@ -363,6 +364,7 @@ export default function PdfFitEditor({ roomId, getToken, filename, analysis, set
             {blocker}
           </p>
         )}
+        {notice && <p className="rounded-[10px] border border-amber-500/40 bg-amber-950/30 px-3 py-2.5 text-xs text-amber-200">{notice}</p>}
         <span className="hidden flex-1 lg:block" />
         <button
           type="button"

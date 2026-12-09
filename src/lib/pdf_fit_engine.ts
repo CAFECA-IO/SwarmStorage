@@ -1,6 +1,7 @@
 import { deflateSync, inflateSync } from 'zlib';
 import sharp from 'sharp';
 import {
+  decodePDFRawStream,
   PDFArray,
   PDFDict,
   PDFDocument,
@@ -20,7 +21,9 @@ import { FIT_LEVELS, FIT_LEVEL_ORDER, type IPdfAnalysis, type IPdfChapter, type 
  * PDF 壓縮與分割 (伺服器端)：
  * - 分析：每頁大小 (共用物件攤提)、影像、書籤章節；抽樣量測各壓縮等級的影像壓縮比
  * - 壓縮：把影像重新取樣到指定 dpi 並以 JPEG 重新編碼 (變小才替換)；未壓縮的資料流改用 Flate
- *   文字、字型與向量圖不變；遮罩、CMYK、索引色、1 位元掃描等影像維持原樣
+ *   文字、字型與向量圖不變；遮罩、1 位元掃描、JPEG 2000 等影像維持原樣
+ * Info: (20261209 - Luphia) 支援 CMYK (含 Adobe 反相 JPEG)、索引色、ICC、16 位元、TIFF 預測器與反相 Decode：
+ *   一律轉成 sRGB (或灰階) 再以 JPEG 重新編碼，CMYK 以色彩描述檔轉換 (與 PDF 閱讀器的顯示一致)
  * - 分割：複製頁面到新檔案，保留該段的書籤與段內連結；指向其他段的連結移除
  */
 
@@ -32,7 +35,8 @@ const MIN_IMAGE_BYTES = 24 * 1024;
 const MIN_IMAGE_PIXELS = 96 * 96;
 // Info: (20261120 - Luphia) 重新編碼後至少要小 5% 才替換
 const KEEP_IF_ABOVE = 0.95;
-const SAMPLE_IMAGES = 10;
+// Info: (20261209 - Luphia) 抽樣張數：依影像總位元組平均分層抽樣 (每張代表相同份量的位元組)
+const SAMPLE_IMAGES = 16;
 const OVERHEAD_BYTES = 2048;
 // Info: (20261120 - Luphia) 小於此大小的共用物件直接攤提到各頁 (減少傳給瀏覽器的資料)
 const SHARED_MIN_BYTES = 2048;
@@ -44,13 +48,27 @@ const yieldLoop = () => new Promise<void>(resolve => setImmediate(resolve));
 
 type TImageKind = 'dct' | 'flate' | 'raw';
 
+// Info: (20261209 - Luphia) 原始影像的格式 (解碼用)
+interface IImageSource {
+  // Info: (20261209 - Luphia) 色版數：1 灰階、3 RGB、4 CMYK (索引色為調色盤的色版數)
+  comps: 1 | 3 | 4;
+  bpc: number;
+  invert: boolean;
+  predictor: number;
+  indexed: { hival: number; lookup: Uint8Array } | null;
+}
+
 interface IImageInfo {
   ref: PDFRef;
   width: number;
   height: number;
   bytes: number;
   kind: TImageKind | null;
+  // Info: (20261209 - Luphia) 解碼後的色版數 (1 灰階、3 RGB；CMYK 轉成 RGB)
   channels: number;
+  source?: IImageSource;
+  // Info: (20261209 - Luphia) 不能壓縮的原因 (顯示給使用者)
+  reason?: string;
   // Info: (20261120 - Luphia) 出現頁面中最大的長邊 (英吋)：取樣上限 = dpi × 長邊
   maxInches: number;
 }
@@ -77,14 +95,14 @@ const numberOf = (dict: PDFDict, key: string): number | null => {
   return value instanceof PDFNumber ? value.asNumber() : null;
 };
 
-// Info: (20261120 - Luphia) 色彩空間的色版數 (只處理灰階與 RGB；其他回傳 0)
-function componentsOf(dict: PDFDict): number {
-  const cs = dict.lookup(N('ColorSpace'));
+// Info: (20261209 - Luphia) 色彩空間：灰階、RGB、CMYK (含 Cal*、ICCBased) 與以它們為基礎的索引色；其他 (Lab、特別色等) 回傳 null
+function baseComps(cs: PDFObject | undefined): 1 | 3 | 4 | null {
   if (cs instanceof PDFName) {
     const name = cs.asString();
     if (name === '/DeviceRGB' || name === '/CalRGB') return 3;
     if (name === '/DeviceGray' || name === '/CalGray') return 1;
-    return 0;
+    if (name === '/DeviceCMYK') return 4;
+    return null;
   }
   if (cs instanceof PDFArray) {
     const family = cs.lookup(0);
@@ -94,34 +112,93 @@ function componentsOf(dict: PDFDict): number {
     if (name === '/ICCBased') {
       const profile = cs.lookup(1);
       const n = profile instanceof PDFStream ? numberOf(profile.dict, 'N') : null;
-      return n === 3 || n === 1 ? n : 0;
+      return n === 1 || n === 3 || n === 4 ? n : null;
     }
   }
-  return 0;
+  return null;
 }
 
-function classifyImage(stream: PDFRawStream, masks: Set<string>, tag: string): Pick<IImageInfo, 'width' | 'height' | 'kind' | 'channels'> {
+function bytesOf(value: PDFObject | undefined): Uint8Array | null {
+  if (value instanceof PDFHexString || value instanceof PDFString) return value.asBytes();
+  if (value instanceof PDFRawStream) {
+    try {
+      return decodePDFRawStream(value).decode();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function colorOf(dict: PDFDict): { comps: 1 | 3 | 4; indexed: IImageSource['indexed'] } | null {
+  const cs = dict.lookup(N('ColorSpace'));
+  const comps = baseComps(cs);
+  if (comps) return { comps, indexed: null };
+  if (cs instanceof PDFArray && cs.size() === 4) {
+    const family = cs.lookup(0);
+    if (!(family instanceof PDFName) || (family.asString() !== '/Indexed' && family.asString() !== '/I')) return null;
+    const base = baseComps(cs.lookup(1));
+    const hival = cs.lookup(2);
+    const lookup = bytesOf(cs.lookup(3));
+    if (!base || !(hival instanceof PDFNumber) || !lookup) return null;
+    const max = Math.max(0, Math.min(255, Math.floor(hival.asNumber())));
+    if (lookup.length < (max + 1) * base) return null;
+    return { comps: base, indexed: { hival: max, lookup } };
+  }
+  return null;
+}
+
+// Info: (20261209 - Luphia) Decode 陣列：預設或全部反相才處理 (其他映射太少見)
+function invertOf(dict: PDFDict, comps: number, indexed: boolean, bpc: number): boolean | null {
+  const decode = dict.lookup(N('Decode'));
+  if (!decode) return false;
+  if (!(decode instanceof PDFArray)) return null;
+  const values = decode.asArray().map(v => (v instanceof PDFNumber ? v.asNumber() : NaN));
+  if (indexed) return values.length === 2 && values[0] === 0 && values[1] === 2 ** bpc - 1 ? false : null;
+  if (values.length !== comps * 2) return null;
+  const pairs = Array.from({ length: comps }, (_, i) => [values[i * 2], values[i * 2 + 1]]);
+  if (pairs.every(([lo, hi]) => lo === 0 && hi === 1)) return false;
+  if (pairs.every(([lo, hi]) => lo === 1 && hi === 0)) return true;
+  return null;
+}
+
+function classifyImage(stream: PDFRawStream, masks: Set<string>, tag: string): Pick<IImageInfo, 'width' | 'height' | 'kind' | 'channels' | 'source' | 'reason'> {
   const dict = stream.dict;
   const width = numberOf(dict, 'Width') ?? 0;
   const height = numberOf(dict, 'Height') ?? 0;
   const base = { width, height, kind: null, channels: 0 };
-  if (masks.has(tag) || width * height < MIN_IMAGE_PIXELS || stream.contents.length < MIN_IMAGE_BYTES) return base;
+  const skip = (reason: string) => ({ ...base, reason });
+  if (masks.has(tag)) return skip('a transparency mask');
+  if (width * height < MIN_IMAGE_PIXELS || stream.contents.length < MIN_IMAGE_BYTES) return base;
   const imageMask = dict.lookup(N('ImageMask'));
-  if (imageMask && imageMask.toString() === 'true') return base;
-  if (dict.has(N('Decode')) || dict.lookup(N('Mask')) instanceof PDFArray) return base;
-  const channels = componentsOf(dict);
-  if (!channels) return base;
+  if (imageMask && imageMask.toString() === 'true') return skip('a 1-bit mask');
+  if (dict.lookup(N('Mask')) instanceof PDFArray) return skip('an image with a color-key mask');
   const filters = filtersOf(dict);
-  if (filters.length === 1 && filters[0] === '/DCTDecode') return { width, height, kind: 'dct', channels };
-  if ((numberOf(dict, 'BitsPerComponent') ?? 8) !== 8) return base;
-  if (filters.length === 1 && filters[0] === '/FlateDecode') {
-    const params = dict.lookup(N('DecodeParms'));
-    const predictor = params instanceof PDFDict ? (numberOf(params, 'Predictor') ?? 1) : 1;
-    if (predictor !== 1 && predictor < 10) return base;
-    return { width, height, kind: 'flate', channels };
+  if (filters.includes('/JPXDecode')) return skip('a JPEG 2000 image');
+  if (filters.includes('/JBIG2Decode') || filters.includes('/CCITTFaxDecode')) return skip('a 1-bit scanned image');
+  const color = colorOf(dict);
+  if (!color) return skip('an image in a special color space');
+  const bpc = numberOf(dict, 'BitsPerComponent') ?? 8;
+  const invert = invertOf(dict, color.comps, !!color.indexed, bpc);
+  if (invert === null) return skip('an image with a custom Decode mapping');
+  const channels = color.comps === 1 ? 1 : 3;
+  const params = dict.lookup(N('DecodeParms'));
+  const predictor = params instanceof PDFDict ? (numberOf(params, 'Predictor') ?? 1) : 1;
+  const source = (p: number): IImageSource => ({ comps: color.comps, bpc, invert, predictor: p, indexed: color.indexed });
+  if (filters.length === 1 && filters[0] === '/DCTDecode') {
+    if (color.indexed || bpc !== 8) return skip('an unusual JPEG image');
+    return { width, height, kind: 'dct', channels, source: source(1) };
   }
-  if (filters.length === 0) return { width, height, kind: 'raw', channels };
-  return base;
+  const bpcOk = color.indexed ? [1, 2, 4, 8].includes(bpc) : bpc === 8 || bpc === 16;
+  if (!bpcOk) return skip(`a ${bpc}-bit image`);
+  // Info: (20261209 - Luphia) 預測器：無、TIFF (2，8 位元)、PNG (10 以上)
+  const predictorOk = predictor === 1 || predictor >= 10 || (predictor === 2 && bpc === 8 && !color.indexed);
+  if (filters.length === 1 && filters[0] === '/FlateDecode') {
+    if (!predictorOk) return skip('an image with an unusual predictor');
+    return { width, height, kind: 'flate', channels, source: source(predictor) };
+  }
+  if (filters.length === 0) return { width, height, kind: 'raw', channels, source: source(1) };
+  return skip('an image with an unusual compression');
 }
 
 // Info: (20261120 - Luphia) PNG 預測器還原 (FlateDecode Predictor ≥ 10)
@@ -161,39 +238,147 @@ interface IDecoded {
   channels: number;
 }
 
-async function decodeImage(stream: PDFRawStream, info: IImageInfo): Promise<IDecoded | null> {
-  try {
-    if (info.kind === 'dct') {
-      const { data, info: meta } = await sharp(stream.contents, { failOn: 'none' }).raw().toBuffer({ resolveWithObject: true });
-      if (meta.channels !== 1 && meta.channels !== 3) return null;
-      return { data, width: meta.width, height: meta.height, channels: meta.channels };
+// Info: (20261209 - Luphia) 把 CMYK 像素包成未壓縮的 TIFF，讓 sharp 以色彩描述檔轉成 sRGB (與 PDF 閱讀器的顯示一致)
+function cmykTiff(data: Uint8Array, width: number, height: number): Buffer {
+  const header = 8;
+  const count = 11;
+  const ifdSize = 2 + count * 12 + 4;
+  const bpsAt = header + ifdSize;
+  const dataAt = bpsAt + 8;
+  const buf = Buffer.alloc(dataAt + data.length);
+  buf.write('II', 0);
+  buf.writeUInt16LE(42, 2);
+  buf.writeUInt32LE(header, 4);
+  buf.writeUInt16LE(count, header);
+  // Info: (20261209 - Luphia) [tag, type (3 SHORT / 4 LONG), count, value]
+  const entries: [number, number, number, number][] = [
+    [256, 4, 1, width],
+    [257, 4, 1, height],
+    [258, 3, 4, bpsAt],
+    [259, 3, 1, 1],
+    [262, 3, 1, 5],
+    [273, 4, 1, dataAt],
+    [277, 3, 1, 4],
+    [278, 4, 1, height],
+    [279, 4, 1, data.length],
+    [284, 3, 1, 1],
+    [332, 3, 1, 1],
+  ];
+  entries.forEach(([tag, type, n, value], i) => {
+    const at = header + 2 + i * 12;
+    buf.writeUInt16LE(tag, at);
+    buf.writeUInt16LE(type, at + 2);
+    buf.writeUInt32LE(n, at + 4);
+    if (type === 3 && n === 1) buf.writeUInt16LE(value, at + 8);
+    else buf.writeUInt32LE(value, at + 8);
+  });
+  buf.writeUInt32LE(0, header + 2 + count * 12);
+  for (let i = 0; i < 4; i++) buf.writeUInt16LE(8, bpsAt + i * 2);
+  buf.set(data, dataAt);
+  return buf;
+}
+
+// Info: (20261209 - Luphia) TIFF 預測器 (Predictor 2，8 位元)：每列與左邊的像素相加
+function untiff(data: Uint8Array, width: number, comps: number): Uint8Array {
+  const row = width * comps;
+  for (let start = 0; start + row <= data.length; start += row) {
+    for (let i = comps; i < row; i++) data[start + i] = (data[start + i] + data[start + i - comps]) & 0xff;
+  }
+  return data;
+}
+
+// Info: (20261209 - Luphia) 索引色展開成調色盤的色版 (1、2、4、8 位元)
+function unindex(data: Uint8Array, width: number, height: number, bpc: number, comps: number, indexed: { hival: number; lookup: Uint8Array }): Uint8Array {
+  const out = new Uint8Array(width * height * comps);
+  const rowBytes = Math.ceil((width * bpc) / 8);
+  const mask = (1 << bpc) - 1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const bit = x * bpc;
+      const byte = data[y * rowBytes + (bit >> 3)] ?? 0;
+      const index = Math.min(indexed.hival, bpc === 8 ? byte : (byte >> (8 - bpc - (bit & 7))) & mask);
+      const o = (y * width + x) * comps;
+      for (let c = 0; c < comps; c++) out[o + c] = indexed.lookup[index * comps + c];
     }
-    let pixels: Uint8Array = info.kind === 'flate' ? inflateSync(stream.contents) : stream.contents;
-    const params = stream.dict.lookup(N('DecodeParms'));
-    const predictor = params instanceof PDFDict ? (numberOf(params, 'Predictor') ?? 1) : 1;
-    if (predictor >= 10) pixels = unpredict(pixels, info.width * info.channels, info.channels);
-    const expected = info.width * info.height * info.channels;
-    if (pixels.length < expected) return null;
-    return { data: Buffer.from(pixels.buffer, pixels.byteOffset, expected), width: info.width, height: info.height, channels: info.channels };
+  }
+  return out;
+}
+
+const hasAdobeMarker = (jpeg: Uint8Array) => {
+  for (let i = 2; i + 9 < jpeg.length && i < 65536; i++) {
+    if (jpeg[i] === 0xff && jpeg[i + 1] === 0xee && jpeg[i + 4] === 0x41 && jpeg[i + 5] === 0x64 && jpeg[i + 6] === 0x6f && jpeg[i + 7] === 0x62 && jpeg[i + 8] === 0x65) return true;
+  }
+  return false;
+};
+
+async function decodeImage(stream: PDFRawStream, info: IImageInfo): Promise<IDecoded | null> {
+  const src = info.source;
+  if (!src) return null;
+  try {
+    const { width, height } = info;
+    let samples: Uint8Array;
+    if (info.kind === 'dct') {
+      if (src.comps === 4) {
+        // Info: (20261209 - Luphia) CMYK JPEG：取原始 CMYK 值 (libjpeg 會把 Adobe 反相的資料轉回來，但 PDF 直接使用存的值，所以再反相回去)
+        const { data, info: meta } = await sharp(stream.contents, { failOn: 'none' }).pipelineColourspace('cmyk').toColourspace('cmyk').raw().toBuffer({ resolveWithObject: true });
+        if (meta.channels !== 4 || meta.width !== width || meta.height !== height) return null;
+        samples = data;
+        if (hasAdobeMarker(stream.contents) !== src.invert) for (let i = 0; i < samples.length; i++) samples[i] = 255 - samples[i];
+      } else {
+        const { data, info: meta } = await sharp(stream.contents, { failOn: 'none' }).raw().toBuffer({ resolveWithObject: true });
+        if (meta.channels !== src.comps) return null;
+        if (src.invert) for (let i = 0; i < data.length; i++) data[i] = 255 - data[i];
+        return { data, width: meta.width, height: meta.height, channels: meta.channels };
+      }
+    } else {
+      let pixels: Uint8Array = info.kind === 'flate' ? inflateSync(stream.contents) : new Uint8Array(stream.contents);
+      const perPixel = src.indexed ? 1 : src.comps;
+      const rowBytes = Math.ceil((width * perPixel * src.bpc) / 8);
+      if (src.predictor >= 10) pixels = unpredict(pixels, rowBytes, Math.max(1, Math.ceil((perPixel * src.bpc) / 8)));
+      else if (src.predictor === 2) pixels = untiff(pixels, width, perPixel);
+      if (pixels.length < rowBytes * height) return null;
+      if (src.indexed) {
+        samples = unindex(pixels, width, height, src.bpc, src.comps, src.indexed);
+      } else if (src.bpc === 16) {
+        // Info: (20261209 - Luphia) 16 位元只取高位元組
+        samples = new Uint8Array(width * height * src.comps);
+        for (let i = 0; i < samples.length; i++) samples[i] = pixels[i * 2];
+      } else {
+        samples = pixels.subarray(0, width * height * src.comps);
+      }
+      if (src.invert) {
+        samples = Uint8Array.from(samples);
+        for (let i = 0; i < samples.length; i++) samples[i] = 255 - samples[i];
+      }
+    }
+    if (src.comps === 4) {
+      const data = await sharp(cmykTiff(samples, width, height)).toColourspace('srgb').raw().toBuffer();
+      return { data, width, height, channels: 3 };
+    }
+    return { data: Buffer.from(samples.buffer, samples.byteOffset, width * height * src.comps), width, height, channels: src.comps };
   } catch {
     return null;
   }
 }
 
-function targetSize(info: IImageInfo, level: TFitLevel): { width: number; height: number } {
-  const dpi = FIT_LEVELS[level].dpi;
+// Info: (20261209 - Luphia) 壓縮設定：等級，或單頁超過上限時更強的設定
+type TEncodeSetting = TFitLevel | { dpi: number; quality: number };
+const settingOf = (setting: TEncodeSetting) => (typeof setting === 'string' ? FIT_LEVELS[setting] : setting);
+
+function targetSize(info: IImageInfo, setting: TEncodeSetting): { width: number; height: number } {
+  const dpi = settingOf(setting).dpi;
   if (!dpi) return { width: info.width, height: info.height };
   const maxLong = Math.ceil(dpi * info.maxInches);
   const scale = Math.min(1, maxLong / Math.max(info.width, info.height));
   return { width: Math.max(1, Math.round(info.width * scale)), height: Math.max(1, Math.round(info.height * scale)) };
 }
 
-async function encodeImage(decoded: IDecoded, info: IImageInfo, level: TFitLevel): Promise<{ bytes: Buffer; width: number; height: number }> {
+async function encodeImage(decoded: IDecoded, info: IImageInfo, level: TEncodeSetting): Promise<{ bytes: Buffer; width: number; height: number }> {
   const size = targetSize(info, level);
   let pipeline = sharp(decoded.data, { raw: { width: decoded.width, height: decoded.height, channels: decoded.channels as 1 | 3 } });
   if (size.width !== decoded.width || size.height !== decoded.height) pipeline = pipeline.resize(size.width, size.height, { fit: 'fill', kernel: 'lanczos3' });
   if (decoded.channels === 1) pipeline = pipeline.toColourspace('b-w');
-  const bytes = await pipeline.jpeg({ quality: FIT_LEVELS[level].quality, chromaSubsampling: '4:2:0' }).toBuffer();
+  const bytes = await pipeline.jpeg({ quality: settingOf(level).quality, chromaSubsampling: '4:2:0' }).toBuffer();
   return { bytes, ...size };
 }
 
@@ -418,26 +603,34 @@ export async function analyzePdf(bytes: Uint8Array, filename: string, onProgress
   const chapters = readChapters(doc, pageIndex);
 
   const processable = [...weights.images.values()].filter(img => img.kind).sort((a, b) => b.bytes - a.bytes);
+  // Info: (20261209 - Luphia) 依累積位元組分層：第 i 張取在總量 (i + 0.5) / n 的位置，壓縮比取各張比例的平均
+  // (避免少數幾張特別大、特別好壓的影像讓估計過度樂觀)
+  const imageBytes = processable.reduce((sum, img) => sum + img.bytes, 0);
   const count = Math.min(SAMPLE_IMAGES, processable.length);
-  const sample = Array.from({ length: count }, (_, i) => processable[count === 1 ? 0 : Math.round((i * (processable.length - 1)) / (count - 1))]);
-  const totals: Record<TFitLevel, number> = { none: 0, light: 0, balanced: 0, strong: 0 };
-  let original = 0;
+  const sample: IImageInfo[] = [];
+  let cursor = 0;
+  let acc = 0;
+  for (let i = 0; i < count; i++) {
+    const target = ((i + 0.5) / count) * imageBytes;
+    while (cursor < processable.length - 1 && acc + processable[cursor].bytes < target) acc += processable[cursor++].bytes;
+    sample.push(processable[cursor]);
+  }
+  const sums: Record<TFitLevel, number> = { none: 0, light: 0, balanced: 0, strong: 0 };
   for (let i = 0; i < sample.length; i++) {
     const info = sample[i];
     const stream = doc.context.lookup(info.ref);
     const decoded = stream instanceof PDFRawStream ? await decodeImage(stream, info) : null;
-    original += info.bytes;
     for (const level of FIT_LEVEL_ORDER) {
       if (level === 'none' || !decoded) {
-        totals[level] += info.bytes;
+        sums[level] += 1;
         continue;
       }
       const encoded = await encodeImage(decoded, info, level);
-      totals[level] += encoded.bytes.length < info.bytes * KEEP_IF_ABOVE ? encoded.bytes.length : info.bytes;
+      sums[level] += encoded.bytes.length < info.bytes * KEEP_IF_ABOVE ? encoded.bytes.length / info.bytes : 1;
     }
     onProgress?.(0.5 + (0.5 * (i + 1)) / sample.length);
   }
-  const ratios = Object.fromEntries(FIT_LEVEL_ORDER.map(level => [level, original ? totals[level] / original : 1])) as Record<TFitLevel, number>;
+  const ratios = Object.fromEntries(FIT_LEVEL_ORDER.map(level => [level, sample.length ? sums[level] / sample.length : 1])) as Record<TFitLevel, number>;
 
   const analysis: IPdfAnalysis = {
     filename,
@@ -473,6 +666,21 @@ export async function measureCompressed(doc: PDFDocument, base: IPdfAnalysis): P
   };
 }
 
+// Info: (20261209 - Luphia) 以重新編碼的 JPEG 取代影像 (色彩空間改為 sRGB 或灰階，移除 Decode 與解碼參數)
+function replaceImage(doc: PDFDocument, ref: PDFRef, stream: PDFRawStream, encoded: { bytes: Buffer; width: number; height: number }, channels: number) {
+  const ctx = doc.context;
+  const dict = stream.dict.clone(ctx);
+  dict.set(N('Filter'), N('DCTDecode'));
+  dict.set(N('Width'), PDFNumber.of(encoded.width));
+  dict.set(N('Height'), PDFNumber.of(encoded.height));
+  dict.set(N('BitsPerComponent'), PDFNumber.of(8));
+  dict.set(N('ColorSpace'), N(channels === 1 ? 'DeviceGray' : 'DeviceRGB'));
+  dict.delete(N('DecodeParms'));
+  dict.delete(N('Decode'));
+  dict.delete(N('Length'));
+  ctx.assign(ref, PDFRawStream.of(dict, new Uint8Array(encoded.bytes)));
+}
+
 /**
  * Info: (20261120 - Luphia)
  * 壓縮 (直接修改 doc)：逐張影像重新取樣、重新編碼；未壓縮的資料流改用 Flate
@@ -497,14 +705,7 @@ export async function compressPdf(
         if (decoded) {
           const encoded = await encodeImage(decoded, info, level);
           if (encoded.bytes.length < info.bytes * KEEP_IF_ABOVE) {
-            const dict = stream.dict.clone(ctx);
-            dict.set(N('Filter'), N('DCTDecode'));
-            dict.set(N('Width'), PDFNumber.of(encoded.width));
-            dict.set(N('Height'), PDFNumber.of(encoded.height));
-            dict.set(N('BitsPerComponent'), PDFNumber.of(8));
-            dict.delete(N('DecodeParms'));
-            dict.delete(N('Length'));
-            ctx.assign(info.ref, PDFRawStream.of(dict, new Uint8Array(encoded.bytes)));
+            replaceImage(doc, info.ref, stream, encoded, decoded.channels);
             replaced += 1;
           }
         }
@@ -526,6 +727,82 @@ export async function compressPdf(
     ctx.assign(ref, PDFRawStream.of(dict, new Uint8Array(packed)));
   }
   return { replaced };
+}
+
+// Info: (20261209 - Luphia) 單頁仍超過上限時依序嘗試的更強設定 (只套用在該頁的影像)
+export const SQUEEZE_STEPS = [
+  { dpi: 110, quality: 60 },
+  { dpi: 80, quality: 50 },
+  { dpi: 60, quality: 42 },
+  { dpi: 45, quality: 35 },
+] as const;
+
+// Info: (20261209 - Luphia) 一頁用到的影像 (含表單 XObject 裡的)
+function imagesOnPage(doc: PDFDocument, pageIndex: number): { ref: PDFRef; stream: PDFRawStream }[] {
+  const ctx = doc.context;
+  const page = doc.getPage(pageIndex);
+  const seen = new Set<string>();
+  const found: { ref: PDFRef; stream: PDFRawStream }[] = [];
+  const stack: PDFObject[] = [page.node];
+  const resources = page.node.getInheritableAttribute(N('Resources'));
+  if (resources) stack.push(resources);
+  while (stack.length) {
+    const obj = stack.pop() as PDFObject;
+    if (obj instanceof PDFRef) {
+      const tag = refTag(obj);
+      if (seen.has(tag)) continue;
+      seen.add(tag);
+      const target = ctx.lookup(obj);
+      if (target instanceof PDFRawStream) {
+        const subtype = target.dict.get(N('Subtype'));
+        if (subtype instanceof PDFName && subtype.asString() === '/Image') {
+          found.push({ ref: obj, stream: target });
+          continue;
+        }
+      }
+      if (target) stack.push(target);
+    } else if (obj instanceof PDFDict) {
+      for (const [key, value] of obj.entries()) if (!SKIP_KEYS.has(key.asString())) stack.push(value);
+    } else if (obj instanceof PDFArray) {
+      stack.push(...obj.asArray());
+    } else if (obj instanceof PDFStream) {
+      stack.push(obj.dict);
+    }
+  }
+  return found;
+}
+
+/**
+ * Info: (20261209 - Luphia)
+ * 單頁超過上限：把該頁的影像以更強的設定重新編碼 (直接修改 doc)；回傳有沒有變小
+ */
+export async function squeezePage(doc: PDFDocument, pageIndex: number, step: { dpi: number; quality: number }): Promise<boolean> {
+  const inches = Math.max(...Object.values(doc.getPage(pageIndex).getSize())) / 72;
+  let changed = false;
+  for (const { ref, stream } of imagesOnPage(doc, pageIndex)) {
+    const info: IImageInfo = { ref, bytes: stream.contents.length, maxInches: inches, ...classifyImage(stream, new Set(), refTag(ref)) };
+    if (!info.kind) continue;
+    const decoded = await decodeImage(stream, info);
+    if (!decoded) continue;
+    const encoded = await encodeImage(decoded, info, step);
+    if (encoded.bytes.length < info.bytes * KEEP_IF_ABOVE) {
+      replaceImage(doc, ref, stream, encoded, decoded.channels);
+      changed = true;
+    }
+    await yieldLoop();
+  }
+  return changed;
+}
+
+// Info: (20261209 - Luphia) 說明一頁為什麼壓不下來 (最大的幾個無法壓縮的影像)
+export function describePage(doc: PDFDocument, pageIndex: number): string | null {
+  const reasons = imagesOnPage(doc, pageIndex)
+    .map(({ ref, stream }) => ({ bytes: stream.contents.length, ...classifyImage(stream, new Set(), refTag(ref)) }))
+    .filter(img => !img.kind && img.reason && img.bytes >= MIN_IMAGE_BYTES)
+    .sort((a, b) => b.bytes - a.bytes);
+  if (reasons.length === 0) return null;
+  const top = reasons[0];
+  return `${top.reason} (${(top.bytes / 1048576).toFixed(1)} MB) that can't be compressed`;
 }
 
 /**

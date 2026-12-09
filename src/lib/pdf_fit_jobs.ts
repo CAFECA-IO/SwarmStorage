@@ -4,7 +4,7 @@ import { ROOM_BASE_DIR, isRoomOwner, canUpload, isValidRoomId, readRoomConfig, u
 import { broadcastRoomEvent, resolveChatToken } from '@/lib/chat_hub';
 import { hasContentAccess } from '@/lib/room_paid';
 import { freeFolderName, readFileMetadata, readRoomFileBytes, writeServerFile, type TFileMetadata } from '@/lib/room_store';
-import { FitError, analyzePdf, buildPart, compressPdf, loadPdf, measureCompressed, prepareForSplit, sampleCompare, type ILoadedPdf } from '@/lib/pdf_fit_engine';
+import { FitError, SQUEEZE_STEPS, analyzePdf, buildPart, compressPdf, describePage, loadPdf, measureCompressed, prepareForSplit, sampleCompare, squeezePage, type ILoadedPdf } from '@/lib/pdf_fit_engine';
 import {
   FIT_LEVELS,
   MAX_LIMIT_MB,
@@ -354,6 +354,8 @@ async function runJob(internal: IJobInternal) {
     prepareForSplit(doc);
     const title = doc.getTitle()?.trim() || internal.metadata.filename.split('/').pop()!.replace(/\.pdf$/i, '');
     const built: { from: number; to: number; bytes: Uint8Array }[] = [];
+    // Info: (20261209 - Luphia) 單頁已經加強壓縮到第幾步
+    const squeezed = new Map<number, number>();
     const queue = [...ranges];
     while (queue.length) {
       checkStop();
@@ -362,8 +364,17 @@ async function runJob(internal: IJobInternal) {
       if (out.length <= limit) {
         built.push({ ...range, bytes: out });
       } else if (range.from === range.to) {
+        // Info: (20261209 - Luphia) 單頁超過上限：只對這一頁的影像逐步加強壓縮，直到放得下
+        const step = SQUEEZE_STEPS[squeezed.get(range.from) ?? 0];
+        if (job.level !== 'none' && step && (await squeezePage(doc, range.from, step))) {
+          squeezed.set(range.from, (squeezed.get(range.from) ?? 0) + 1);
+          update(internal, { detail: `Compressing page ${range.from + 1} more to fit` });
+          queue.unshift(range);
+          continue;
+        }
+        const why = describePage(doc, range.from);
         throw new FitError(
-          `Page ${range.from + 1} alone is ${formatSize(out.length)}${job.level === 'none' ? '' : ' after compressing'}. Choose ${job.level === 'strong' ? 'a larger size' : 'stronger compression or a larger size'}.`
+          `Page ${range.from + 1} alone is ${formatSize(out.length)}${job.level === 'none' ? '' : ' after compressing'}${why ? `: it contains ${why}` : ''}. Choose ${job.level === 'none' ? 'a compression level or a larger size' : 'a larger size'}.`
         );
       } else {
         // Info: (20261120 - Luphia) 依每頁大小平均切成 k 段 (k = 實際大小 / 上限 × 90%)，避免切出很小的一段
