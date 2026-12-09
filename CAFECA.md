@@ -445,13 +445,14 @@ asyncio.run(main(URL, TOKEN))
 | 入場憑證 | 最長 6 小時，且不超過房間到期時間；CAFECA Room 沒有期限，以 6 小時為準 |
 | 人數回報 | LiveKit webhook（`POST /api/v1/livekit/webhook`）在有人加入或離開時通知 DropHere，房間串流送出 `call` 事件 |
 | 房主管理 | `POST /api/v1/room/:id/call/moderate`，body `{ identity, action: "mute" \| "remove" }`；只限房主 |
+| 拒接 | `POST /api/v1/room/:id/call/decline`，body `{ callId?, reason? }`；房間串流送出 `call-declined`，見[拒接來電](#拒接來電) |
 | 結束 | 房間到期或刪除時通話結束；CAFECA Room 取消授權的帳戶立即被移出通話，也無法再取得入場憑證 |
 
 伺服器需設定 `LIVEKIT_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`（部署方式見 [`deploy/livekit/`](deploy/livekit/)）；未設定時通話狀態回應 `enabled: false`，入場憑證回應 404。
 
 ## 帳戶層級：未讀數、來電與即時推送
 
-三個帳戶層級的 API，讓網頁或外部服務一次掌握「我所在的每一間房」：打開時用摘要顯示每間房的未讀數與進行中的來電，之後用一條串流接收所有房間的新訊息、通話開始與結束，並把讀到哪一則記在 DropHere，換裝置也同步。
+帳戶層級的 API，讓網頁或外部服務一次掌握「我所在的每一間房」：打開時用摘要顯示每間房的未讀數與進行中的來電，之後用一條串流接收所有房間的新訊息、通話開始與結束，並把讀到哪一則、拒接了哪一通記在 DropHere，換裝置也同步。
 
 <p align="center">
   <img src="documents/images/cafeca-inbox.svg" alt="帳戶層級的收件匣：裝置 A 以摘要 API 取得每間房的未讀數與通話，兩台裝置各連一條事件串流；有新訊息時兩邊都收到 message，裝置 A 記錄已讀後裝置 B 收到 read 而同步歸零，LiveKit webhook 通知通話開始時兩邊都收到 call-started" width="100%" />
@@ -468,6 +469,7 @@ asyncio.run(main(URL, TOKEN))
 | `GET /api/v1/me/rooms/summary` | 每間房的最新訊息序號、已讀位置、未讀數、最後一則訊息與通話；另回傳全部未讀數與 `streamToken` |
 | `GET /api/v1/me/rooms/events` | Server-Sent Events：所有房間的新訊息、已讀變化、通話開始 / 更新 / 結束、房間加入 / 移除 |
 | `POST /api/v1/room/:id/chat/read` | body `{ seq }`：記錄讀到哪一則（也接受該房間的聊天 token） |
+| `POST /api/v1/room/:id/call/decline` | body `{ callId?, reason? }`：拒接來電，所有裝置停止響鈴、發起人看得到（也接受該房間的聊天 token） |
 
 ### 摘要
 
@@ -491,10 +493,14 @@ curl -s https://drophere.io/api/v1/me/rooms/summary -H "Authorization: Bearer $T
       "lastMessage": { "seq": 42, "nickname": "@alice", "text": "Deploy done", "sentAt": 1796718000000, "location": false },
       "call": {
         "active": true,
+        "id": "5be0c2d19f4a7e63",
         "participants": 2,
         "startedAt": 1796717900000,
         "startedBy": { "identity": "9f2c41d07a3b5e18", "name": "@alice", "me": false },
-        "joined": false
+        "joined": false,
+        "declined": false,
+        "ringing": true,
+        "declines": [{ "identity": "07d3a9e2c4b1f856", "name": "@carol", "reason": "busy", "at": 1796717910000 }]
       }
     }
   ],
@@ -508,7 +514,8 @@ curl -s https://drophere.io/api/v1/me/rooms/summary -H "Authorization: Bearer $T
 - 回應包在一般的 `{ success, code, message, payload }` 中，上面是 `payload`。
 - `type`：`room`（6 位數房間）或 `cafeca-room`；`access`：`owner`、`member`（一般房間的成員）、`read`、`write`。
 - `unread`：已讀位置之後、**別人**送的訊息數（只算最新 10,000 則）。房間第一次出現在清單時，已讀位置從當時最新一則開始，之前的訊息不算未讀；自己送出訊息時自動讀到那一則。
-- `call`：伺服器未設定通話時為 `null`。`active` 時有人數、開始時間與發起人（最早加入的人）；`startedBy.me` 表示是不是自己發起，`joined` 表示自己是否已在通話中——`active && !joined && !startedBy.me` 即可顯示為「來電」。
+- `call`：伺服器未設定通話時為 `null`。`active` 時有這一通的 `id`、人數、開始時間與發起人（最早加入的人）；`startedBy.me` 表示是不是自己發起，`joined` 表示自己是否已在通話中，`declined` 表示自己（任何裝置）是否已拒接，`declines` 是拒接這一通的人。
+- `ringing`：該不該對我響鈴（通話中、不是我發起、我還沒加入也沒拒接）。顯示來電只要看這個欄位。
 - 房間依「進行中的通話優先、再依最後一則訊息時間」排序。
 
 ### 事件串流
@@ -522,12 +529,13 @@ curl -s https://drophere.io/api/v1/me/rooms/summary -H "Authorization: Bearer $T
 | `read` | `room`、`lastRead`、`unread`：自己在任何裝置記錄了已讀 |
 | `call-started` | `room`、`call`（同摘要的 `call`，含發起人） |
 | `call-updated` | `room`、`call`：人數改變、有人加入或離開 |
-| `call-ended` | `room`、`startedAt`、`endedAt`、`startedBy` |
+| `call-declined` | `room`、`callId`、`by`（`identity`、`name`、`reason`、`at`、`me`）、`call`：有人拒接；`by.me` 為自己時其他裝置停止響鈴 |
+| `call-ended` | `room`、`callId`、`startedAt`、`endedAt`、`startedBy` |
 | `room-added` | `room`：新的房間摘要（被授權、建立房間、加入聊天） |
 | `room-removed` | `room`：房號（取消授權、房間刪除或到期、改了密碼） |
 | `revoked` | 連線所用的金鑰已撤銷，或帳戶已刪除；伺服器隨即關閉連線，不要重連 |
 
-通話的開始與結束由 LiveKit webhook 即時通知；伺服器沒有收到 webhook 時（例如剛重新啟動），摘要會直接向 LiveKit 查詢（快取 15 秒），但不會主動推送。
+`call-started`、`call-updated`、`call-declined` 的 `call` 都是以收到的那個身分計算的（`ringing`、`declined`、`joined` 各自不同），直接取代本地的 `call` 即可。通話的開始與結束由 LiveKit webhook 即時通知；伺服器沒有收到 webhook 時（例如剛重新啟動），摘要會直接向 LiveKit 查詢（快取 15 秒），但不會主動推送。
 
 ### 記錄已讀
 
@@ -540,6 +548,35 @@ curl -s -X POST https://drophere.io/api/v1/room/a3f09c1e5b7d2048/chat/read \
 - 已讀位置存在 DropHere（每個身分一份），換裝置也同步；同一個帳戶的其他連線會收到 `read` 事件。
 - 只會往後移動：較舊的裝置送來較小的 `seq` 不會蓋掉新的位置；超過最新一則時取最新一則。
 - 沒有加入過聊天的一般房間回應 404（需先 `chat/join`）。
+
+### 拒接來電
+
+```bash
+curl -s -X POST https://drophere.io/api/v1/room/a3f09c1e5b7d2048/call/decline \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"callId":"5be0c2d19f4a7e63","reason":"busy"}'
+# → payload: { "room": "…", "callId": "5be0c2d19f4a7e63",
+#              "decline": { "identity": "…", "name": "@bobby", "reason": "busy", "at": 1796717912000 },
+#              "call": { …, "declined": true, "ringing": false } }
+```
+
+| 欄位 | 說明 |
+| --- | --- |
+| `callId` | 選填，摘要或事件中的 `call.id`。帶上時只拒接那一通：響鈴期間那一通已結束、房間又開始了另一通時回 409，不會誤拒新的來電。建議一律帶上 |
+| `reason` | 選填，`declined`（預設）或 `busy`；發起人會看到 |
+
+- **所有裝置停止響鈴**：拒接記在 DropHere，同一個身分的其他連線收到 `call-declined`（`by.me: true`、`call.ringing: false`），之後的摘要也是 `declined: true`。
+- **發起人知道誰拒接**：房內每個收件匣連線都收到 `call-declined`，`call.declines` 列出所有拒接的人；正在通話或在房間裡的人也從 Room Chat 串流收到 `{ "type": "call-declined", "callId", "by" }`（DropHere 網站會在聊天中顯示「@bobby declined the call」）。一對一通話時，發起人可在對方拒接後自行掛斷；伺服器不會自動結束通話。
+- **改變心意**：拒接之後仍可加入同一通，加入時拒接自動撤回。重複拒接回傳同樣的結果，不會再推送一次。
+- **只屬於這一通**：通話結束即清除；下一通重新響鈴。伺服器重新啟動時，進行中通話的拒接紀錄會消失（`call.id` 也會換新）。
+- 身分與已讀 API 相同：存取金鑰、這間房的聊天 token、網站登入或瀏覽器金鑰；房間必須在「我的房間」中。
+
+| 狀態 | 情況 |
+| --- | --- |
+| 200 | 已拒接（或先前已拒接） |
+| 400 | `callId` 或 `reason` 格式不對 |
+| 404 | 房間不在我的房間中，或伺服器沒有啟用通話 |
+| 409 | 沒有通話、`callId` 已不是目前這一通、自己已在通話中（請改為離開）、自己發起的通話；回應的 `payload.call` 為目前的通話狀態，可直接更新畫面 |
 
 ### 範例：網頁顯示未讀數與來電
 
@@ -555,6 +592,8 @@ const drophere = (path, init = {}) =>
 app.get('/inbox', async (req, res) => res.json((await drophere('/api/v1/me/rooms/summary')).payload));
 app.post('/rooms/:id/read', async (req, res) =>
   res.json((await drophere(`/api/v1/room/${req.params.id}/chat/read`, { method: 'POST', body: JSON.stringify({ seq: req.body.seq }) })).payload));
+app.post('/rooms/:id/decline', async (req, res) =>
+  res.json(await drophere(`/api/v1/room/${req.params.id}/call/decline`, { method: 'POST', body: JSON.stringify({ callId: req.body.callId, reason: req.body.reason }) })));
 ```
 
 ```js
@@ -563,7 +602,7 @@ const rooms = new Map();
 const render = () => {
   const list = [...rooms.values()];
   showUnreadBadge(list.reduce((sum, r) => sum + r.unread, 0));
-  showIncomingCalls(list.filter(r => r.call?.active && !r.call.joined && !r.call.startedBy?.me));
+  showIncomingCalls(list.filter(r => r.call?.ringing));
 };
 
 async function connect() {
@@ -578,8 +617,8 @@ async function connect() {
     if (ev.type === 'ready') { rooms.clear(); ev.rooms.forEach(r => rooms.set(r.room, r)); }
     else if (ev.type === 'message' && room) Object.assign(room, { unread: ev.unread, latestSeq: ev.latestSeq, lastMessage: ev.message });
     else if (ev.type === 'read' && room) Object.assign(room, { lastRead: ev.lastRead, unread: ev.unread });
-    else if ((ev.type === 'call-started' || ev.type === 'call-updated') && room) room.call = ev.call;
-    else if (ev.type === 'call-ended' && room) room.call = { active: false, participants: 0, startedAt: null, startedBy: null, joined: false };
+    else if (['call-started', 'call-updated', 'call-declined'].includes(ev.type) && room) room.call = ev.call;
+    else if (ev.type === 'call-ended' && room && room.call?.id === ev.callId) room.call = { active: false, id: null, participants: 0, ringing: false, declines: [] };
     else if (ev.type === 'room-added') rooms.set(ev.room.room, ev.room);
     else if (ev.type === 'room-removed') rooms.delete(ev.room);
     render();
@@ -591,9 +630,13 @@ connect();
 
 // 使用者打開某間房並看到最新一則時
 await fetch(`/rooms/${roomId}/read`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seq: latestSeq }) });
+
+// 使用者按下拒接：帶上響鈴時的 call.id，避免拒到後來的另一通
+const r = await fetch(`/rooms/${roomId}/decline`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ callId: room.call.id, reason: 'declined' }) }).then(r => r.json());
+if (r.payload?.call) { rooms.get(roomId).call = r.payload.call; render(); } // 200 或 409 都附上目前的通話狀態
 ```
 
-在 DropHere 網站上（以 CAFECA 登入）則不需要金鑰：同網域的請求帶有登入 cookie，三個 API 都能直接呼叫。
+在 DropHere 網站上（以 CAFECA 登入）則不需要金鑰：同網域的請求帶有登入 cookie，這些 API 都能直接呼叫。
 
 ## 刪除帳戶與撤銷金鑰
 

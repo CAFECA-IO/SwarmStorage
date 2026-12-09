@@ -133,12 +133,13 @@
 <text x="516" y="756" class="amber-t s" text-anchor="start">可用存取金鑰或聊天 token</text>
 <rect x="732" y="622" width="216" height="160" rx="8" class="purple" />
 <text x="744" y="644" class="purple-t h2" text-anchor="start">通話</text>
-<text x="744" y="666" class="purple-t s" text-anchor="start">人數、開始時間、發起人、</text>
-<text x="744" y="684" class="purple-t s" text-anchor="start">我是否已在通話中</text>
-<text x="744" y="720" class="purple-t s" text-anchor="start">webhook 即時推送開始 / 結束</text>
-<text x="744" y="738" class="purple-t s" text-anchor="start">沒有 webhook 時摘要向</text>
-<text x="744" y="756" class="purple-t s" text-anchor="start">LiveKit 查詢（快取 15 秒）</text>
-<text x="48" y="806" class="t s mono" text-anchor="start">事件：ready · message · read · call-started · call-updated · call-ended · room-added · room-removed（每 25 秒 event: ping）</text>
+<text x="744" y="666" class="purple-t s" text-anchor="start">人數、發起人、ringing（該不該響）</text>
+<text x="744" y="684" class="purple-t s" text-anchor="start">拒接：call/decline</text>
+<text x="744" y="702" class="purple-t s" text-anchor="start">所有裝置停止響鈴、發起人看得到</text>
+<text x="744" y="720" class="purple-t s" text-anchor="start">加入即撤回；只屬於這一通</text>
+<text x="744" y="738" class="purple-t s" text-anchor="start">webhook 即時推送開始 / 結束</text>
+<text x="744" y="756" class="purple-t s" text-anchor="start">沒有 webhook 時向 LiveKit 查詢</text>
+<text x="48" y="806" class="t s mono" text-anchor="start">事件：ready · message · read · call-started · call-updated · call-declined · call-ended · room-added · room-removed · revoked</text>
 <text x="48" y="830" class="m s" text-anchor="start">驗證：Authorization: Bearer &lt;MCP token&gt;（存取金鑰）；也接受網站登入或瀏覽器金鑰。</text>
 <text x="48" y="850" class="m s" text-anchor="start">串流另接受 ?token=&lt;streamToken&gt;（摘要 API 回傳，一小時）；已讀 API 另接受該房間的聊天 token。</text>
 </svg>

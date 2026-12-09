@@ -47,10 +47,24 @@ interface IMemberFile {
 }
 
 export interface ICallState {
+  // Info: (20261209 - Luphia) 這一通的 ID (開始時產生)：拒接時帶上，避免拒到同一間房後來的另一通
+  id: string;
   participants: ICallParticipant[];
   startedAt: number;
   startedBy: { identity: string; name: string };
+  // Info: (20261209 - Luphia) 拒接紀錄 (房內代號 → 誰、原因、時間)；只屬於這一通，結束即清除，之後加入通話會移除
+  declines: Map<string, ICallDecline>;
   source: 'webhook' | 'query';
+  at: number;
+}
+
+export type TDeclineReason = 'declined' | 'busy';
+export const DECLINE_REASONS: TDeclineReason[] = ['declined', 'busy'];
+
+export interface ICallDecline {
+  identity: string;
+  name: string;
+  reason: TDeclineReason;
   at: number;
 }
 
@@ -60,7 +74,9 @@ export type TInboxEvent =
   | { type: 'read'; room: string; lastRead: number; unread: number }
   | { type: 'call-started'; room: string; call: ICallSummary }
   | { type: 'call-updated'; room: string; call: ICallSummary }
-  | { type: 'call-ended'; room: string; startedAt: number; endedAt: number; startedBy: { identity: string; name: string } }
+  | { type: 'call-ended'; room: string; callId: string; startedAt: number; endedAt: number; startedBy: { identity: string; name: string } }
+  // Info: (20261209 - Luphia) 有人拒接：by.me 為 true 時是自己 (其他裝置停止響鈴)；發起人可據此掛斷
+  | { type: 'call-declined'; room: string; callId: string; by: ICallDecline & { me: boolean }; call: ICallSummary }
   | { type: 'room-added'; room: IRoomSummary }
   | { type: 'room-removed'; room: string }
   // Info: (20261208 - Luphia) 金鑰已撤銷或帳戶已刪除：伺服器隨即關閉連線，客戶端不應重連
@@ -196,11 +212,19 @@ async function roomsOf(hash: string): Promise<IInboxRoom[]> {
 
 export interface ICallSummary {
   active: boolean;
+  // Info: (20261209 - Luphia) 這一通的 ID (沒有通話時為 null)
+  id: string | null;
   participants: number;
   startedAt: number | null;
   startedBy: { identity: string; name: string; me: boolean } | null;
   // Info: (20261208 - Luphia) 我是否已在通話中 (以房內固定代號比對)
   joined: boolean;
+  // Info: (20261209 - Luphia) 我是否拒接了這一通 (任何裝置)
+  declined: boolean;
+  // Info: (20261209 - Luphia) 是否該對我響鈴：通話中、不是我發起、我還沒加入也沒拒接
+  ringing: boolean;
+  // Info: (20261209 - Luphia) 拒接這一通的人 (依時間)
+  declines: ICallDecline[];
 }
 
 export interface IRoomSummary {
@@ -217,14 +241,23 @@ export interface IRoomSummary {
   call: ICallSummary | null;
 }
 
-const callSummaryOf = (call: ICallState | undefined, myIdentity: string | null): ICallSummary => {
-  if (!call || call.participants.length === 0) return { active: false, participants: 0, startedAt: null, startedBy: null, joined: false };
+const NO_CALL: ICallSummary = { active: false, id: null, participants: 0, startedAt: null, startedBy: null, joined: false, declined: false, ringing: false, declines: [] };
+
+export const callSummaryOf = (call: ICallState | undefined, myIdentity: string | null): ICallSummary => {
+  if (!call || call.participants.length === 0) return { ...NO_CALL, declines: [] };
+  const startedByMe = !!myIdentity && call.startedBy.identity === myIdentity;
+  const joined = !!myIdentity && call.participants.some(p => p.identity === myIdentity);
+  const declined = !!myIdentity && call.declines.has(myIdentity);
   return {
     active: true,
+    id: call.id,
     participants: call.participants.length,
     startedAt: call.startedAt,
-    startedBy: { ...call.startedBy, me: !!myIdentity && call.startedBy.identity === myIdentity },
-    joined: !!myIdentity && call.participants.some(p => p.identity === myIdentity),
+    startedBy: { ...call.startedBy, me: startedByMe },
+    joined,
+    declined,
+    ringing: !startedByMe && !joined && !declined,
+    declines: [...call.declines.values()].sort((a, b) => a.at - b.at),
   };
 };
 
@@ -340,23 +373,77 @@ export function updateCallPresence(roomId: string, participants: ICallParticipan
   const prev = state.calls.get(roomId);
   const now = Date.now();
   if (participants.length === 0) {
-    state.calls.set(roomId, { participants: [], startedAt: 0, startedBy: { identity: '', name: '' }, source, at: now });
+    state.calls.set(roomId, { id: '', participants: [], startedAt: 0, startedBy: { identity: '', name: '' }, declines: new Map(), source, at: now });
     if (prev && prev.participants.length) {
-      sendToRoom(roomId, () => ({ type: 'call-ended', room: roomId, startedAt: prev.startedAt, endedAt: now, startedBy: prev.startedBy }));
+      sendToRoom(roomId, () => ({ type: 'call-ended', room: roomId, callId: prev.id, startedAt: prev.startedAt, endedAt: now, startedBy: prev.startedBy }));
     }
     return;
   }
   if (!prev || prev.participants.length === 0) {
     const starter = [...participants].sort((a, b) => (a.joinedAt ?? now) - (b.joinedAt ?? now))[0];
-    const next: ICallState = { participants, startedAt: starter.joinedAt ?? now, startedBy: { identity: starter.identity, name: starter.name }, source, at: now };
+    const next: ICallState = {
+      id: randomBytes(8).toString('hex'),
+      participants,
+      startedAt: starter.joinedAt ?? now,
+      startedBy: { identity: starter.identity, name: starter.name },
+      declines: new Map(),
+      source,
+      at: now,
+    };
     state.calls.set(roomId, next);
     sendToRoom(roomId, hash => ({ type: 'call-started', room: roomId, call: callSummaryOf(next, uploaderIdFor(roomId, hash)) }));
     return;
   }
-  const next: ICallState = { ...prev, participants, source, at: now };
+  // Info: (20261209 - Luphia) 拒接後又加入通話：撤回拒接
+  const declines = new Map(prev.declines);
+  participants.forEach(p => declines.delete(p.identity));
+  const next: ICallState = { ...prev, participants, declines, source, at: now };
   state.calls.set(roomId, next);
-  const changed = prev.participants.length !== participants.length || prev.participants.some(p => !participants.some(q => q.identity === p.identity));
+  const changed =
+    declines.size !== prev.declines.size || prev.participants.length !== participants.length || prev.participants.some(p => !participants.some(q => q.identity === p.identity));
   if (changed) sendToRoom(roomId, hash => ({ type: 'call-updated', room: roomId, call: callSummaryOf(next, uploaderIdFor(roomId, hash)) }));
+}
+
+/**
+ * Info: (20261209 - Luphia)
+ * 拒接來電：記在這一通 (任何裝置拒接，所有裝置都停止響鈴)，推送 call-declined 給這間房的所有收件匣連線
+ * - callId：拒接時看到的那一通；已結束或換了另一通時回 stale (不會拒到新的一通)
+ * - 已在通話中時回 joined (請改為離開通話)；發起人不能拒接自己的通話
+ * - 重複拒接回傳同樣的結果 (不重複推送)
+ */
+export type TDeclineResult =
+  | { ok: true; call: ICallSummary; decline: ICallDecline; changed: boolean }
+  | { ok: false; reason: 'not_found' | 'no_call' | 'stale' | 'joined' | 'own_call' | 'disabled'; call: ICallSummary | null };
+
+export async function declineCall(
+  hash: string,
+  roomId: string,
+  options: { callId?: string | null; reason?: TDeclineReason; name?: string | null }
+): Promise<TDeclineResult> {
+  if (!isMemberHash(hash)) return { ok: false, reason: 'not_found', call: null };
+  const data = await loadMember(hash);
+  const room = await accessibleRoom(hash, roomId, data.rooms[roomId]);
+  if (!room) return { ok: false, reason: 'not_found', call: null };
+  if (!getCallConfig()) return { ok: false, reason: 'disabled', call: null };
+  const myId = uploaderIdFor(roomId, hash)!;
+  const call = await callStateOf(roomId);
+  if (!call || call.participants.length === 0) return { ok: false, reason: 'no_call', call: callSummaryOf(undefined, myId) };
+  const summary = callSummaryOf(call, myId);
+  if (options.callId && options.callId !== call.id) return { ok: false, reason: 'stale', call: summary };
+  if (summary.joined) return { ok: false, reason: 'joined', call: summary };
+  if (summary.startedBy?.me) return { ok: false, reason: 'own_call', call: summary };
+  const existing = call.declines.get(myId);
+  const reason = options.reason ?? 'declined';
+  if (existing && existing.reason === reason) return { ok: true, call: summary, decline: existing, changed: false };
+  const decline: ICallDecline = { identity: myId, name: options.name?.trim() || existing?.name || 'Guest', reason, at: Date.now() };
+  call.declines.set(myId, decline);
+  // Info: (20261209 - Luphia) 自己的房間清單也記入 (例如只被授權、從未加入聊天的 CAFECA Room)
+  await ensureMark(hash, roomId).catch(() => undefined);
+  sendToRoom(roomId, memberHash => {
+    const id = uploaderIdFor(roomId, memberHash);
+    return { type: 'call-declined', room: roomId, callId: call.id, by: { ...decline, me: id === myId }, call: callSummaryOf(call, id) };
+  });
+  return { ok: true, call: callSummaryOf(call, myId), decline, changed: true };
 }
 
 // ---------------------------------------------------------------- 即時推送

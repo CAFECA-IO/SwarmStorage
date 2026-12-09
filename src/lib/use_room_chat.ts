@@ -272,6 +272,9 @@ export function useRoomChat({ roomId, password, enabled, onFile, onFileRemoved, 
         onRoomSettingsRef.current?.(event.settings);
       } else if (event.type === 'call') {
         setCallParticipants(event.participants);
+      } else if (event.type === 'call-declined') {
+        // Info: (20261209 - Luphia) 外部服務或其他裝置拒接來電：在聊天中提示 (發起人可決定是否掛斷)
+        system(`${event.by.name} ${event.by.reason === 'busy' ? 'is busy and declined the call' : 'declined the call'}`);
       } else if (event.type === 'message') {
         noteMessage(event.message);
         push(asEntry(event.message));
