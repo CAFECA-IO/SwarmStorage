@@ -1,4 +1,4 @@
-import type { Ref } from 'react';
+import { useState, type Ref } from 'react';
 import type { ILariaMetadata } from '@/lib/file_operator';
 import type { IHtmlOutlineItem, IHtmlPreviewOptions, IPreparedHtml, IRoomFileResolver } from '@/lib/html_preview';
 import { FILE_KIND_LABELS, getFileKind } from '@/lib/file_types';
@@ -6,6 +6,7 @@ import { formatBytes } from '@/lib/utils';
 import { DownloadIcon } from '@/components/icons';
 import HtmlViewer, { type IHtmlViewerHandle } from '@/components/html_viewer';
 import MarkdownViewer from '@/components/markdown_viewer';
+import PdfViewer, { prefersPdfJs } from '@/components/pdf_viewer';
 
 export type TViewMode = 'reading' | 'full' | 'source';
 
@@ -235,5 +236,13 @@ export default function FilePreviewPane({
     );
   }
 
+  // Info: (20261210 - Luphia) 手機與觸控裝置以 pdf.js 顯示所有頁面 (內嵌 PDF 在 iOS 只顯示第一頁、Android 無法顯示)
+  if (load.blob && prefersPdfJs()) return <TouchPdf blob={load.blob} filename={file.filename} downloadButton={downloadButton} />;
   return <iframe src={`${load.url}#toolbar=0`} title={`PDF ${file.filename}`} className="h-full w-full bg-white" />;
+}
+
+function TouchPdf({ blob, filename, downloadButton }: { blob: Blob; filename: string; downloadButton: React.ReactNode }) {
+  const [error, setError] = useState('');
+  if (error) return <CenterCard title="Preview unavailable" body={error}>{downloadButton}</CenterCard>;
+  return <PdfViewer blob={blob} filename={filename} onError={setError} />;
 }

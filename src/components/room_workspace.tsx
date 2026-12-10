@@ -19,7 +19,7 @@ import {
 } from '@/lib/file_types';
 import { formatBytes } from '@/lib/utils';
 import { ApiCode } from '@/lib/status';
-import { ClockIcon, GearIcon, LockIcon, PhoneOffIcon, VideoIcon, XIcon } from '@/components/icons';
+import { ClockIcon, DownloadIcon, GearIcon, LockIcon, PhoneOffIcon, VideoIcon, XIcon } from '@/components/icons';
 import { RoomAudioRenderer, RoomContext } from '@livekit/components-react';
 import { CallJoinPanel, CallMiniBar, CallStage } from '@/components/room_call';
 import { useRoomCall, type TCallEnd } from '@/lib/use_room_call';
@@ -1631,6 +1631,19 @@ export default function RoomWorkspace({ roomId, initialPassword, initialFile, in
               className="h-9 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-500"
             >
               Open in editor
+            </button>
+          )}
+          {/* Info: (20261210 - Luphia) 下載：原本只在 Details 面板，手機上不容易找到 */}
+          {isDownloadAllowed(activeFile) && (
+            <button
+              type="button"
+              onClick={() => handleDownload(activeFile.filename)}
+              disabled={!!downloading[activeFile.filename]}
+              aria-label={`Download ${baseName(activeFile.filename)}`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 px-3 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-60"
+            >
+              <DownloadIcon className="h-4 w-4" />
+              {downloading[activeFile.filename] ? `${Math.round(loads[activeFile.filename]?.progress ?? 0)}%` : 'Download'}
             </button>
           )}
           {activeKind === 'pdf' && settings?.canUpload && (isDownloadAllowed(activeFile) || canManageFile(activeFile)) && (
