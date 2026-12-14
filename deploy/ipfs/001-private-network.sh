@@ -9,6 +9,10 @@ set -e
 
 # Info: (20261214 - Luphia) 映像裡的 swarm.key (/etc/ipfs) 每次啟動複製到 repo，repo 在 volume 裡
 REPO="${IPFS_PATH:-/data/ipfs}"
+if [ -e /etc/ipfs/swarm.key ] && [ ! -r /etc/ipfs/swarm.key ]; then
+  echo "[private-network] /etc/ipfs/swarm.key exists but $(id -un) cannot read it; check the image permissions" >&2
+  exit 1
+fi
 if [ -f /etc/ipfs/swarm.key ]; then
   # 之前 bind mount 失敗時，Docker 可能在 volume 裡留下同名的空資料夾
   if [ -d "$REPO/swarm.key" ]; then rm -rf "$REPO/swarm.key"; fi
