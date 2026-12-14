@@ -1,0 +1,4 @@
+# Info: (20261214 - Luphia) build context 是 repo 根目錄，只送出映像需要的兩個檔案
+*
+!swarm.key
+!deploy/ipfs/001-private-network.sh

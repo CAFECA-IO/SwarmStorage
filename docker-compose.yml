@@ -1,7 +1,11 @@
 services:
   ipfs_bootstrap:
-    # Info: (20261214 - Luphia) 固定版本，不用 latest：重新拉映像時版本不會悄悄改變
-    image: ipfs/kubo:v0.43.2
+    # Info: (20261214 - Luphia) 以 ipfs/kubo:v0.43.2 (固定版本，不用 latest) 為基礎，
+    # 把 swarm.key 與啟動設定腳本包進映像 (deploy/ipfs/Dockerfile)；snap 版 Docker 讀不到 /workspace 的 bind mount
+    build:
+      context: .
+      dockerfile: deploy/ipfs/Dockerfile
+    image: swarmstorage-ipfs:v0.43.2
     container_name: ipfs_bootstrap
     ports:
       # API port (管理用)
@@ -11,10 +15,6 @@ services:
       # Swarm port (TCP, 節點間通訊)
       - "4001:4001/tcp"
     volumes:
-      # 掛載 swarm.key 檔案以啟用私有網路 (PNet)
-      - ./swarm.key:/data/ipfs/swarm.key:ro
-      # 啟動前把節點設定成只在私有網路運作 (移除公開 bootstrap、關閉 QUIC 等)
-      - ./deploy/ipfs/001-private-network.sh:/container-init.d/001-private-network.sh:ro
       # 持久化 IPFS 資料
       - ipfs_data:/data/ipfs
     networks:
