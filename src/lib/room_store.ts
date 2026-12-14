@@ -28,6 +28,7 @@ import { capacityBytes, hasContentAccess, usedBytesOf } from '@/lib/room_paid';
 const formatGb = (bytes: number) => `${(bytes / GB).toFixed(bytes < 10 * GB ? 1 : 0)} GB`;
 import { DATA_SHARDS, PARITY_SHARDS, SHARD_SIZE, decodeShards, encodeShards } from '@/lib/doc_codec';
 import { reassignAccessKeys } from '@/lib/access_keys';
+import { withIpfsAddSlot, withIpfsUnpinSlot } from '@/lib/ipfs_limit';
 
 /**
  * Info: (20261106 - Luphia)
@@ -523,9 +524,12 @@ export async function readRoomFileBytes(metadata: TFileMetadata): Promise<Uint8A
 export async function ipfsAdd(data: Uint8Array, name: string): Promise<string> {
   const form = new FormData();
   form.append('file', new Blob([data as unknown as BlobPart]), name);
-  const res = await fetch(`${IPFS_API_URL}/api/v0/add`, { method: 'POST', body: form, signal: AbortSignal.timeout(120 * 1000) });
-  if (!res.ok) throw new Error(`IPFS add failed (${res.status})`);
-  return (await res.json()).Hash as string;
+  // Info: (20261214 - Luphia) 與瀏覽器上傳共用整台伺服器的寫入額度；逾時從取得額度後才開始計算
+  return withIpfsAddSlot(async () => {
+    const res = await fetch(`${IPFS_API_URL}/api/v0/add?pin=true`, { method: 'POST', body: form, signal: AbortSignal.timeout(120 * 1000) });
+    if (!res.ok) throw new Error(`IPFS add failed (${res.status})`);
+    return (await res.json()).Hash as string;
+  });
 }
 
 // Info: (20261120 - Luphia) 依瀏覽器上傳相同的格式切分片 (Reed-Solomon) 並存入 IPFS
@@ -624,14 +628,26 @@ export async function writeDocVersion(
 }
 
 // Info: (20261118 - Luphia) 解除不再被任何檔案引用的分片釘選
+// Info: (20261214 - Luphia) 限制同時數量並加逾時：過去一次送出全部 pin/rm，會卡住 IPFS 節點上的上傳
+const UNPIN_TIMEOUT_MS = 30 * 1000;
 export async function releaseShards(shards: string[]) {
   const referenced = await collectReferencedCids();
   const releasable = [...new Set(shards)].filter(cid => !referenced.has(cid));
+  let failed = 0;
   await Promise.all(
     releasable.map(cid =>
-      fetch(`${IPFS_API_URL}/api/v0/pin/rm?arg=${encodeURIComponent(cid)}`, { method: 'POST' }).catch(() => undefined)
+      withIpfsUnpinSlot(async () => {
+        try {
+          const res = await fetch(`${IPFS_API_URL}/api/v0/pin/rm?arg=${encodeURIComponent(cid)}`, { method: 'POST', signal: AbortSignal.timeout(UNPIN_TIMEOUT_MS) });
+          // Info: (20261214 - Luphia) 已經不是釘選狀態 (not pinned) 視為完成
+          if (!res.ok && !/not pinned/i.test(await res.text())) failed++;
+        } catch {
+          failed++;
+        }
+      })
     )
   );
+  if (failed) console.warn(`[IPFS] ${failed} of ${releasable.length} shard(s) could not be unpinned`);
 }
 
 /**

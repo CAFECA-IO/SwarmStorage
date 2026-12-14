@@ -6,8 +6,11 @@ import { IPFS_API_URL } from '@/lib/server_env';
 import { canManageFiles, canUpload, checkRoomAccess, clientIdFrom, isServiceRoom, memberHashFromRequest } from '@/lib/room_access';
 import { hasContentAccess } from '@/lib/room_paid';
 import { recordTraffic } from '@/lib/traffic';
+import { IpfsBusyError, withIpfsAddSlot } from '@/lib/ipfs_limit';
 
-const IPFS_TIMEOUT_MS = 120 * 1000;
+// Info: (20261214 - Luphia) 排隊最多 30 秒 + 寫入最多 110 秒，要比前端等回應的 150 秒短，前端才看得到錯誤並重試
+const IPFS_QUEUE_WAIT_MS = 30 * 1000;
+const IPFS_TIMEOUT_MS = 110 * 1000;
 
 // Info: (20251022 - Luphia) CORS 標頭
 const corsHeaders = {
@@ -67,12 +70,21 @@ export async function POST(request: NextRequest) {
     // Info: (20261110 - Luphia) 儲存節點沒有回應時不要無限等待 (前端會重試)
     let ipfsResponse: Response;
     try {
-      ipfsResponse = await fetch(`${IPFS_API_URL}/api/v0/add`, {
-        method: 'POST',
-        body: ipfsFormData,
-        signal: AbortSignal.timeout(IPFS_TIMEOUT_MS),
-      });
+      // Info: (20261214 - Luphia) 整台伺服器限制同時寫入數量；回應內容在額度內讀完，避免額度釋放後節點仍在處理
+      ipfsResponse = await withIpfsAddSlot(async () => {
+        const res = await fetch(`${IPFS_API_URL}/api/v0/add?pin=true`, {
+          method: 'POST',
+          body: ipfsFormData,
+          signal: AbortSignal.timeout(IPFS_TIMEOUT_MS),
+        });
+        const body = await res.arrayBuffer();
+        return new Response(body, { status: res.status, statusText: res.statusText });
+      }, IPFS_QUEUE_WAIT_MS);
     } catch (err) {
+      if (err instanceof IpfsBusyError) {
+        console.warn('IPFS add queue full, asking the client to retry');
+        return jsonFail(ApiCode.SERVER_ERROR, 'The storage node is busy, please retry', { status: 503, headers: { ...corsHeaders, 'Retry-After': '5' } });
+      }
       const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
       console.error('IPFS API unreachable:', err);
       return jsonFail(ApiCode.SERVER_ERROR, timedOut ? 'The storage node did not respond in time' : 'The storage node is unreachable', {

@@ -166,6 +166,8 @@ interface IChatHubState {
   uploads: Map<string, Map<string, IUploadStatus>>;
   gates: Map<string, IRoomGate>;
   logs: Map<string, IRoomLog>;
+  // Info: (20261211 - Luphia) 已結束的上傳 (房號:uploadId → 到期時間)：之後晚到的進度回報不再重建上傳卡片
+  finishedUploads?: Map<string, number>;
   sweeper?: ReturnType<typeof setInterval>;
 }
 
@@ -184,6 +186,7 @@ const UPLOAD_INTERRUPTED_TTL_MS = 30 * 1000;
 const UPLOAD_PAUSED_TTL_MS = 15 * 60 * 1000;
 const MAX_NOTE_LENGTH = 120;
 const UPLOAD_SWEEP_MS = 10 * 1000;
+const FINISHED_UPLOAD_TTL_MS = 10 * 60 * 1000;
 const MAX_UPLOADS_PER_ROOM = 50;
 const MAX_FILENAME_LENGTH = 255;
 
@@ -540,7 +543,20 @@ function markMemberUploadsInterrupted(roomId: string, memberId: string) {
   });
 }
 
+const finishedKey = (roomId: string, uploadId: string) => `${roomId}:${uploadId}`;
+
+/**
+ * Info: (20261211 - Luphia)
+ * 上傳已結束 (存好檔案、完成、失敗、取消)：記住 10 分鐘
+ * 進度回報與存檔是同時送出的請求，晚到的「上傳中」回報不可把已完成的上傳重新建立 (否則卡片會停留約 90 秒才因逾時消失)
+ * 逾時中斷 (interrupted) 不記：上傳者之後仍可在同一個分頁續傳
+ */
+function markUploadFinished(roomId: string, uploadId: string) {
+  (state.finishedUploads ??= new Map()).set(finishedKey(roomId, uploadId), Date.now() + FINISHED_UPLOAD_TTL_MS);
+}
+
 function removeUpload(roomId: string, uploadId: string, reason: 'failed' | 'cancelled' | 'interrupted' | 'complete', notify = true) {
+  if (reason !== 'interrupted') markUploadFinished(roomId, uploadId);
   const room = state.uploads.get(roomId);
   if (!room?.delete(uploadId)) return;
   if (room.size === 0) state.uploads.delete(roomId);
@@ -549,6 +565,9 @@ function removeUpload(roomId: string, uploadId: string, reason: 'failed' | 'canc
 
 const sweepUploads = () => {
   const now = Date.now();
+  state.finishedUploads?.forEach((expiresAt, key) => {
+    if (expiresAt <= now) state.finishedUploads?.delete(key);
+  });
   state.uploads.forEach((room, roomId) => {
     room.forEach(upload => {
       if (upload.status === 'uploading' && now - upload.updatedAt > UPLOAD_STALE_MS) {
@@ -627,9 +646,12 @@ export function reportUpload(roomId: string, token: string | null, report: IUplo
 
   if (report.status === 'failed' || report.status === 'cancelled' || report.status === 'complete') {
     if (existing) removeUpload(roomId, uploadId, report.status);
+    else markUploadFinished(roomId, uploadId);
     return { ok: true };
   }
   if (report.status !== 'uploading' && report.status !== 'paused') return { ok: false, reason: 'invalid' };
+  // Info: (20261211 - Luphia) 已結束的上傳：忽略晚到的進度回報 (回應成功，客戶端不需處理)
+  if (!existing && state.finishedUploads?.has(finishedKey(roomId, uploadId))) return { ok: true };
   const paused = report.status === 'paused';
   const note = typeof report.note === 'string' && report.note.trim() ? report.note.trim().slice(0, MAX_NOTE_LENGTH) : undefined;
 

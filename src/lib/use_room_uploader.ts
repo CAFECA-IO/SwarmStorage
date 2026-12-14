@@ -277,7 +277,8 @@ export function useRoomUploader({
       const shardsTotal = shardCountFor(file.size);
       const stored: (string | null)[] =
         resumeFrom && resumeFrom.stored.length === shardsTotal ? [...resumeFrom.stored] : new Array<string | null>(shardsTotal).fill(null);
-      const state = { bytes: 0, shardsDone: stored.filter(Boolean).length, note: undefined as string | undefined, lastReport: 0 };
+      // Info: (20261211 - Luphia) saving：分片都存好、正在寫入檔案資訊；此時不再回報「上傳中」(避免晚到的回報讓伺服器重建已完成的上傳)
+      const state = { bytes: 0, shardsDone: stored.filter(Boolean).length, note: undefined as string | undefined, lastReport: 0, saving: false };
       const report = (status: IUploadReportInput['status']) =>
         chat.reportUpload({
           uploadId,
@@ -291,6 +292,7 @@ export function useRoomUploader({
           status,
         });
       const throttled = (force = false) => {
+        if (state.saving) return;
         const now = Date.now();
         if (force || now - state.lastReport >= REPORT_INTERVAL_MS) {
           state.lastReport = now;
@@ -310,7 +312,7 @@ export function useRoomUploader({
         running: false,
         heartbeat: () => {
           touchUnfinished(uploadId);
-          report('uploading');
+          if (!state.saving) report('uploading');
         },
         finalizeCancel: async () => {
           release();
@@ -322,6 +324,7 @@ export function useRoomUploader({
         run: async () => {
           const { signal } = job.controller;
           state.note = undefined;
+          state.saving = false;
           throttled(true);
           try {
             await uploadToRoom(file, path, uploadId, null, signal, stored, {
@@ -331,7 +334,9 @@ export function useRoomUploader({
               },
               onShards: done => {
                 state.shardsDone = done;
-                throttled(done === shardsTotal);
+                // Info: (20261211 - Luphia) 最後一個分片存好後緊接著寫入檔案資訊 (伺服器據此移除上傳卡片)，不再送進度
+                if (done >= shardsTotal) state.saving = true;
+                else throttled();
               },
               onShardStored: persist,
               onRetry: (attempt, reason) => {
@@ -341,8 +346,11 @@ export function useRoomUploader({
             });
             release();
             removeUnfinished(uploadId);
+            // Info: (20261211 - Luphia) 存檔時伺服器已移除上傳卡片；再送一次完成，確保其他情況下也會結束
+            await report('complete');
             finish(uploadId);
           } catch (err) {
+            state.saving = false;
             if (isCancelled(err) || signal.aborted) return job.finalizeCancel();
             if (err instanceof FatalError) {
               release();

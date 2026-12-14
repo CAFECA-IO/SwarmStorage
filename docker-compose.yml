@@ -1,6 +1,7 @@
 services:
   ipfs_bootstrap:
-    image: ipfs/kubo:latest
+    # Info: (20261214 - Luphia) 固定版本，不用 latest：重新拉映像時版本不會悄悄改變
+    image: ipfs/kubo:v0.43.2
     container_name: ipfs_bootstrap
     ports:
       # API port (管理用)
@@ -9,18 +10,20 @@ services:
       - "8080:8080"
       # Swarm port (TCP, 節點間通訊)
       - "4001:4001/tcp"
-      # Swarm port (UDP, 用於 QUIC)
-      - "4001:4001/udp"
     volumes:
       # 掛載 swarm.key 檔案以啟用私有網路 (PNet)
-      # - ./swarm.key:/data/ipfs/swarm.key
+      - ./swarm.key:/data/ipfs/swarm.key:ro
+      # 啟動前把節點設定成只在私有網路運作 (移除公開 bootstrap、關閉 QUIC 等)
+      - ./deploy/ipfs/001-private-network.sh:/container-init.d/001-private-network.sh:ro
       # 持久化 IPFS 資料
       - ipfs_data:/data/ipfs
     networks:
       - ipfs_net
     environment:
       # 強制節點只使用私有網路 (PNet)
-      # - LIBP2P_FORCE_PNET=1
+      - LIBP2P_FORCE_PNET=1
+      # 私有網路的其他節點 (以空白分隔的 multiaddr，例如 /ip4/10.0.0.2/tcp/4001/p2p/12D3Koo...)
+      - IPFS_PEERS=${IPFS_PEERS:-}
       # 設定為 'server' profile 適合在伺服器上運行的節點
       - IPFS_PROFILE=server
 
